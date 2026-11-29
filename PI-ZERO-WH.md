@@ -96,6 +96,13 @@ Do not move or delete the repo after installing.
 - `/api/current_image` sent local time labelled as GMT in `Last-Modified`; it now sends real GMT.
 - Plugin forms open with the settings of the last **Update Now** for that plugin (stored per plugin
   in `device.json` as `last_plugin_settings`); playlist instances still open with their own settings.
+  Settings are saved before rendering, so they are kept even if the update fails.
+- Toggles that keep `'true'`/`'false'` in their value (`onclick="this.value = this.checked ..."`) only
+  updated it when clicked, so a toggle prefilled as on was submitted as `'false'` and the feature turned
+  off. `plugin.html` now syncs every such toggle with its checked state before submitting (20 toggles
+  across all plugins), and the RSS (Include Images), Image Album / Image Upload (Random Order),
+  AI Image (Randomize Prompt) and Comic (Title Caption) forms only prefill a toggle as on when the saved
+  value is `'true'`. Plugins already used with Update Now may need that toggle set once more.
 
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
@@ -130,7 +137,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (70 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
+  (71 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 
