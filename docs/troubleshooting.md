@@ -156,7 +156,7 @@ Also consider supporting the important work of Freedom Forum, an organization de
 
 ## Running on a Pi Zero W / low-resource boards
 
-Built-in plugins render with Pillow, so they work without a browser and render in about a second even on a single-core Pi Zero W. The only exception is the **Screenshot** plugin: it needs Chromium, which is built for ARMv7+ and crashes with "Illegal instruction" on the ARMv6 CPU of the Pi Zero / Zero W / Pi 1.
+Built-in plugins render with Pillow, so they work without a browser and render in about a second even on a single-core Pi Zero W. The only exception is the **Screenshot** plugin: it needs Chromium, which is built for ARMv7+ and crashes with "Illegal instruction" on the ARMv6 CPU of the Pi Zero / Zero W / Pi 1, so it is hidden on those boards (plugins declaring `"requires_chromium": true` in `plugin-info.json` are hidden).
 
 For a noticeably faster device, run the optional OS tuning script after installing:
 

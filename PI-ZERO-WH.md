@@ -76,8 +76,9 @@ Do not move or delete the repo after installing.
     `timeGrid`, `listMonth`; multi-day bars, overlapping events, "+N more", now indicator, weekends
     toggle, first day of week, 12h/24h; localized names via **Babel** (new dependency `babel==2.17.0`)
 - Each port was compared side by side with the original Chromium output.
-- `screenshot` cannot be ported (needs a browser); on ARMv6 it now fails immediately with a clear
-  message (`chromium_unsupported_reason()` in `utils/image_utils.py`).
+- `screenshot` cannot be ported (needs a browser). Its `plugin-info.json` declares
+  `"requires_chromium": true`, and `Config.read_plugins_list()` hides such plugins on ARMv6
+  (`chromium_unsupported_reason()` in `utils/image_utils.py`); if run anyway it fails with a clear message.
 - Known limitation: the bundled fonts have no CJK glyphs.
 
 ### Startup and runtime
@@ -121,7 +122,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (64 tests pass; run with `PYTHONPATH=src pytest tests`).
+  (67 tests pass; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 

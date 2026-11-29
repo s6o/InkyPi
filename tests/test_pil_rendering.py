@@ -120,3 +120,13 @@ def test_weather_dashboard(size):
                     displayRefreshTime="true")
     assert_image(render_weather(size, params, settings), size)
     assert_image(render_weather(size, params, {"displayForecast": "true", "forecastDays": "3"}), size)
+
+
+@pytest.mark.parametrize("machine, hidden", [("armv6l", True), ("armv7l", False), ("x86_64", False)])
+def test_chromium_plugins_hidden_on_armv6(monkeypatch, machine, hidden):
+    import platform
+    from config import Config
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    ids = [p["id"] for p in Config.__new__(Config).read_plugins_list()]
+    assert ("screenshot" not in ids) == hidden
+    assert "weather" in ids and "calendar" in ids

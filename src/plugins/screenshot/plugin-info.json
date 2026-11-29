@@ -1,5 +1,6 @@
 {
     "display_name": "Screenshot",
     "id": "screenshot",
-    "class": "Screenshot"
+    "class": "Screenshot",
+    "requires_chromium": true
 }

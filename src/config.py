@@ -39,6 +39,9 @@ class Config:
         """Reads the plugin-info.json config JSON from each plugin folder. Excludes the base plugin."""
         # Iterate over all plugin folders
         plugins_list = []
+        # Plugins that render with Chromium are hidden where Chromium cannot run (ARMv6)
+        from utils.image_utils import chromium_unsupported_reason
+        chromium_reason = chromium_unsupported_reason()
         for plugin in sorted(os.listdir(os.path.join(self.BASE_DIR, "plugins"))):
             plugin_path = os.path.join(self.BASE_DIR, "plugins", plugin)
             if os.path.isdir(plugin_path) and plugin != "__pycache__":
@@ -48,6 +51,9 @@ class Config:
                     logger.debug(f"Reading plugin info from {plugin_info_file}")
                     with open(plugin_info_file) as f:
                         plugin_info = json.load(f)
+                    if plugin_info.get("requires_chromium") and chromium_reason:
+                        logger.info(f"Hiding plugin '{plugin_info.get('id')}': {chromium_reason}")
+                        continue
                     plugins_list.append(plugin_info)
 
         return plugins_list
