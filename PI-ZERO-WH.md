@@ -89,6 +89,14 @@ Do not move or delete the repo after installing.
   revalidated); waitress `threads=2` so the UI stays responsive during a refresh.
 - Icon cache with `reducing_gap` resampling (weather 3.6 s → 0.43 s on repeat renders).
 
+### Web UI fixes
+- The current image on the home page could stay stale for up to a day: the static-asset caching
+  (`utils/web.py`) was meant to skip `static/images/`, but Flask passes the absolute file path, so the
+  exclusion never matched. It now checks the requested static filename.
+- `/api/current_image` sent local time labelled as GMT in `Last-Modified`; it now sends real GMT.
+- Plugin forms open with the settings of the last **Update Now** for that plugin (stored per plugin
+  in `device.json` as `last_plugin_settings`); playlist instances still open with their own settings.
+
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
@@ -122,7 +130,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (67 tests pass; run with `PYTHONPATH=src pytest tests`).
+  (70 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 

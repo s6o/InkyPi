@@ -27,7 +27,8 @@
     <script>
         const pluginSettings = {{ plugin_settings | tojson if plugin_settings else {} }};
         const pluginInstanceName ='{{ plugin_instance }}';
-        const loadPluginSettings = pluginInstanceName != '';
+        // prefill when editing a playlist instance or when settings from the last update exist
+        const loadPluginSettings = pluginInstanceName != '' || Object.keys(pluginSettings).length > 0;
         const styleSettings = {{ style_settings | default(false) | tojson }};
         const refreshSettings = {{ refresh_settings | tojson if refresh_settings else {} }};
 

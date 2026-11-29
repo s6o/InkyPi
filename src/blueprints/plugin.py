@@ -55,6 +55,12 @@ def plugin_page(plugin_id):
                 template_params["plugin_instance"] = plugin_instance_name
                 template_params["refresh_settings"] = plugin_instance.refresh
 
+            else:
+                # prefill with the settings of the last "Update Now" for this plugin
+                last_settings = device_config.get_config("last_plugin_settings", default={}).get(plugin_id)
+                if last_settings:
+                    template_params["plugin_settings"] = last_settings
+
             template_params["playlists"] = playlist_manager.get_playlist_names()
         except Exception as e:
             logger.exception("EXCEPTION CAUGHT: " + str(e))
@@ -250,6 +256,11 @@ def update_now():
             plugin = get_plugin_instance(plugin_config)
             image = plugin.generate_image(plugin_settings, device_config)
             display_manager.display_image(image, image_settings=plugin_config.get("image_settings", []))
+
+        # remember these settings so the plugin form opens with them next time
+        last_settings = dict(device_config.get_config("last_plugin_settings", default={}))
+        last_settings[plugin_id] = plugin_settings
+        device_config.update_value("last_plugin_settings", last_settings, write=True)
 
     except Exception as e:
         logger.exception(f"Error in update_now: {str(e)}")

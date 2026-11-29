@@ -20,7 +20,8 @@ import logging
 import threading
 import argparse
 from utils.app_utils import generate_startup_image
-from flask import Flask, request, send_from_directory
+from flask import request, send_from_directory
+from utils.web import InkyPiFlask
 from werkzeug.serving import is_running_from_reloader
 from config import Config
 from display.display_manager import DisplayManager
@@ -53,21 +54,6 @@ else:
     PORT = 80
     logger.info("Starting InkyPi in PRODUCTION mode on port 80")
 logging.getLogger('waitress.queue').setLevel(logging.ERROR)
-class InkyPiFlask(Flask):
-    """Flask app that lets browsers cache static assets.
-
-    Serving JS/CSS/fonts/icons on every page load is slow on a Pi Zero, so
-    they are cached for a day. Files under static/images (e.g. the current
-    display image) change at runtime and are always revalidated.
-    """
-    STATIC_MAX_AGE = 24 * 60 * 60
-
-    def get_send_file_max_age(self, filename):
-        if (request.endpoint == "static" and filename
-                and not filename.replace("\\", "/").startswith("images/")):
-            return self.STATIC_MAX_AGE
-        return super().get_send_file_max_age(filename)
-
 app = InkyPiFlask(__name__)
 template_dirs = [
    os.path.join(os.path.dirname(__file__), "templates"),    # Default template folder
