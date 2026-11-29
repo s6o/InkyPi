@@ -243,6 +243,12 @@ def update_now():
         plugin_settings.update(handle_request_files(request.files))
         plugin_id = plugin_settings.pop("plugin_id")
 
+        # Remember these settings so the plugin form opens with them next time.
+        # Saved before rendering so they are kept even if the update fails.
+        last_settings = dict(device_config.get_config("last_plugin_settings", default={}))
+        last_settings[plugin_id] = dict(plugin_settings)
+        device_config.update_value("last_plugin_settings", last_settings, write=True)
+
         # Check if refresh task is running
         if refresh_task.running:
             refresh_task.manual_update(ManualRefresh(plugin_id, plugin_settings))
@@ -256,11 +262,6 @@ def update_now():
             plugin = get_plugin_instance(plugin_config)
             image = plugin.generate_image(plugin_settings, device_config)
             display_manager.display_image(image, image_settings=plugin_config.get("image_settings", []))
-
-        # remember these settings so the plugin form opens with them next time
-        last_settings = dict(device_config.get_config("last_plugin_settings", default={}))
-        last_settings[plugin_id] = plugin_settings
-        device_config.update_value("last_plugin_settings", last_settings, write=True)
 
     except Exception as e:
         logger.exception(f"Error in update_now: {str(e)}")

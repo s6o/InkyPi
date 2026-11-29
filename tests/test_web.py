@@ -111,3 +111,17 @@ def test_update_now_settings_prefill_plugin_form(monkeypatch):
     page = client.get("/plugin/countdown").get_data(as_text=True)
     assert '"title": "Summer"' in page
     assert "Object.keys(pluginSettings).length > 0" in page
+
+
+def test_settings_kept_when_update_fails(monkeypatch):
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    app = InkyPiFlask("inkypi_test", root_path=os.path.abspath(src))
+    app.register_blueprint(plugin_bp)
+    config = FakeConfig([{"id": "weather", "class": "Weather"}])
+    refresh_task = MagicMock(running=True)
+    refresh_task.manual_update.side_effect = RuntimeError("OpenMeteo request failure")
+    app.config.update(DEVICE_CONFIG=config, REFRESH_TASK=refresh_task, DISPLAY_MANAGER=MagicMock())
+
+    resp = app.test_client().post("/update_now", data={"plugin_id": "weather", "latitude": "60.1"})
+    assert resp.status_code == 500
+    assert config.config["last_plugin_settings"]["weather"] == {"latitude": "60.1"}
