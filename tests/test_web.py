@@ -125,3 +125,39 @@ def test_settings_kept_when_update_fails(monkeypatch):
     resp = app.test_client().post("/update_now", data={"plugin_id": "weather", "latitude": "60.1"})
     assert resp.status_code == 500
     assert config.config["last_plugin_settings"]["weather"] == {"latitude": "60.1"}
+
+
+def test_plugin_images_are_cacheable():
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    app = InkyPiFlask("inkypi_test", root_path=os.path.abspath(src))
+    app.register_blueprint(plugin_bp)
+    resp = app.test_client().get("/images/clock/icon.png")
+    assert resp.status_code == 200
+    assert "max-age=86400" in resp.headers["Cache-Control"]
+
+
+def test_newspaper_locations_match_template_logic():
+    from plugins.newspaper.newspaper import NEWSPAPER_LOCATIONS, SORTED_NEWSPAPERS
+    # reference: what the old Jinja expression produced (case-insensitive unique/sort,
+    # country of the first newspaper in the city)
+    seen, cities = set(), []
+    for n in SORTED_NEWSPAPERS:
+        if n["city"].lower() not in seen:
+            seen.add(n["city"].lower())
+            cities.append(n["city"])
+    cities.sort(key=str.lower)
+    expected = [f"{c}, {next(n for n in SORTED_NEWSPAPERS if n['city'].lower() == c.lower())['country']}"
+                for c in cities]
+    assert NEWSPAPER_LOCATIONS == expected and len(expected) > 100
+
+
+def test_template_bytecode_cache(tmp_path):
+    from utils.web import enable_template_bytecode_cache
+    app = InkyPiFlask("inkypi_test", root_path=str(tmp_path))
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "page.html").write_text("Hello {{ name }}")
+    enable_template_bytecode_cache(app, str(tmp_path / "cache"))
+    with app.app_context():
+        from flask import render_template
+        assert render_template("page.html", name="Pi") == "Hello Pi"
+    assert any((tmp_path / "cache").iterdir())

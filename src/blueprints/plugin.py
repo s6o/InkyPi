@@ -94,8 +94,11 @@ def image(plugin_id, filename):
         logger.error(f"File not found: {safe_path}")
         return "File not found", 404
 
-    # Serve the file from the plugin directory
-    return send_from_directory(abs_plugin_dir, filename)
+    # Serve the file from the plugin directory. These are files shipped with the
+    # plugin (icons, previews) that do not change at runtime, so browsers may
+    # cache them like other static assets instead of revalidating on every page.
+    return send_from_directory(abs_plugin_dir, filename,
+                               max_age=getattr(current_app, "STATIC_MAX_AGE", None))
 
 @plugin_bp.route('/plugin_instance_image/<path:playlist_name>/<path:plugin_id>/<path:instance_name>')
 def plugin_instance_image(playlist_name, plugin_id, instance_name):

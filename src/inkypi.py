@@ -21,7 +21,7 @@ import threading
 import argparse
 from utils.app_utils import generate_startup_image
 from flask import request, send_from_directory
-from utils.web import InkyPiFlask
+from utils.web import InkyPiFlask, enable_template_bytecode_cache
 from werkzeug.serving import is_running_from_reloader
 from config import Config
 from display.display_manager import DisplayManager
@@ -60,6 +60,7 @@ template_dirs = [
    os.path.join(os.path.dirname(__file__), "plugins"),      # Plugin templates
 ]
 app.jinja_loader = ChoiceLoader([FileSystemLoader(directory) for directory in template_dirs])
+enable_template_bytecode_cache(app)
 
 device_config = Config()
 display_manager = DisplayManager(device_config)

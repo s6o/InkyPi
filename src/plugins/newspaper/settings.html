@@ -35,12 +35,9 @@
             onchange="filterNewspapersByLocation()"
         />
         <datalist id="locationOptions">
-            <!-- Generate unique "City, Country" locations, sorted alphabetically -->
-            {% set unique_locations = newspapers | map(attribute='city') | unique | list | sort %}
-            {% for location in unique_locations %}
-                <!-- Find the first newspaper in the city to get the corresponding country -->
-                {% set country = (newspapers | selectattr('city', 'equalto', location) | list)[0].country %}
-                <option value="{{ location }}, {{ country }}"></option>
+            <!-- Unique "City, Country" locations, sorted alphabetically (computed in newspaper.py) -->
+            {% for location in newspaper_locations %}
+                <option value="{{ location }}"></option>
             {% endfor %}
         </datalist>
     </div>

@@ -7,6 +7,26 @@ from plugins.newspaper.constants import NEWSPAPERS
 
 logger = logging.getLogger(__name__)
 
+
+def _unique_locations(newspapers):
+    """'City, Country' options for the location search, computed once.
+
+    Equivalent to the previous Jinja expression (case-insensitive unique and
+    sort of the cities, country of the first newspaper in each city), which
+    rescanned the whole list for every city and took ~10 s per page on a Pi Zero.
+    """
+    first_by_city = {}
+    for newspaper in newspapers:
+        key = newspaper['city'].lower()
+        if key not in first_by_city:
+            first_by_city[key] = newspaper
+    cities = sorted((n['city'] for n in first_by_city.values()), key=str.lower)
+    return [f"{city}, {first_by_city[city.lower()]['country']}" for city in cities]
+
+
+SORTED_NEWSPAPERS = sorted(NEWSPAPERS, key=lambda n: n['name'])
+NEWSPAPER_LOCATIONS = _unique_locations(SORTED_NEWSPAPERS)
+
 FREEDOM_FORUM_URL = "https://cdn.freedomforum.org/dfp/jpg{}/lg/{}.jpg"
 class Newspaper(BasePlugin):
     def generate_image(self, settings, device_config):
@@ -55,5 +75,6 @@ class Newspaper(BasePlugin):
     
     def generate_settings_template(self):
         template_params = super().generate_settings_template()
-        template_params['newspapers'] = sorted(NEWSPAPERS, key=lambda n: n['name'])
+        template_params['newspapers'] = SORTED_NEWSPAPERS
+        template_params['newspaper_locations'] = NEWSPAPER_LOCATIONS
         return template_params

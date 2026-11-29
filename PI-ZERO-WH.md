@@ -24,7 +24,9 @@ sudo bash install/install.sh -W epd7in5_V2
 | Full weather update, request → panel asleep | — | 11 s (≈3.5 s is the panel refresh) |
 | Memory available after boot | 230 MB | 305 MB |
 | InkyPi process RSS | — | 39 MB |
-| Web page load | — | ~0.1 s |
+| Web page load (warm) | — | ~0.1 s |
+| Newspaper plugin page | 9.5 s | **0.3 s** |
+| First page view after a restart (template compile) | 1.1–1.5 s | **0.05–0.1 s** (`/settings` 0.8 s once: pytz timezone scan) |
 
 ## How the install works (for reference)
 
@@ -139,6 +141,17 @@ Measured in-process on the Pi Zero (warm, as in the running service) with a 12 M
 - Remaining time is mostly network (Image URL / Unsplash / APOD depend on the source image size) and
   PNG decoding (no reduced-scale decode for PNG).
 
+### Web UI page loads
+Measured from the LAN against the Pi (HTML and every local asset of each page).
+- `/plugin/newspaper` took 9.5 s on every view: the settings template built the location list with
+  an O(n²) Jinja loop (`selectattr` over all ~450 newspapers for each of 348 cities). The list is now
+  computed once in `newspaper.py` (identical options) → 0.3 s.
+- Plugin icons and previews (`/images/<plugin>/...`, ~25 files on the home page, up to 243 KB each) were
+  sent with `no-cache`, so every page view revalidated them; they are now cached for a day like other
+  static assets. The current display image is still always revalidated.
+- Compiled Jinja templates are cached on disk (`/var/tmp/inkypi-templates`, override with
+  `INKYPI_TEMPLATE_CACHE`), so the first view of each page after a restart no longer recompiles it.
+
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
@@ -172,7 +185,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (76 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
+  (79 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 
