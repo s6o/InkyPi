@@ -2,21 +2,14 @@ import fnmatch
 import json
 import logging
 
-from utils.image_utils import resize_image, change_orientation, apply_image_enhancement
+from utils.image_utils import resize_image, change_orientation, apply_image_enhancement, save_png
 from display.mock_display import MockDisplay
 
 logger = logging.getLogger(__name__)
 
-# Try to import hardware displays, but don't fail if they're not available
-try:
-    from display.inky_display import InkyDisplay
-except ImportError:
-    logger.info("Inky display not available, hardware support disabled")
-
-try:
-    from display.waveshare_display import WaveshareDisplay
-except ImportError:
-    logger.info("Waveshare display not available, hardware support disabled")
+# Hardware display drivers are imported lazily in DisplayManager.__init__ so
+# only the configured driver is loaded (the Inky library alone takes several
+# seconds to import on a Raspberry Pi Zero).
 
 class DisplayManager:
 
@@ -42,6 +35,7 @@ class DisplayManager:
         if display_type == "mock":
             self.display = MockDisplay(device_config)
         elif display_type == "inky":
+            from display.inky_display import InkyDisplay
             self.display = InkyDisplay(device_config)
         elif fnmatch.fnmatch(display_type, "epd*in*"):  
             # derived from waveshare epd - we assume here that will be consistent
@@ -50,6 +44,7 @@ class DisplayManager:
             # that for future use if the need arises.
             #
             # see https://github.com/waveshareteam/e-Paper
+            from display.waveshare_display import WaveshareDisplay
             self.display = WaveshareDisplay(device_config)
         else:
             raise ValueError(f"Unsupported display type: {display_type}")
@@ -72,7 +67,7 @@ class DisplayManager:
         
         # Save the image
         logger.info(f"Saving image to {self.device_config.current_image_file}")
-        image.save(self.device_config.current_image_file)
+        save_png(image, self.device_config.current_image_file)
 
         # Resize and adjust orientation
         image = change_orientation(image, self.device_config.get_config("orientation"))

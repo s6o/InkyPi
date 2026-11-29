@@ -255,7 +255,11 @@ setup_earlyoom_service() {
 
 create_venv(){
   echo "Creating python virtual environment. "
-  python3 -m venv "$VENV_PATH"
+  if [[ ! -x "$VENV_PATH/bin/python" ]]; then
+    python3 -m venv "$VENV_PATH"
+  else
+    echo_success "\tReusing existing virtual environment at $VENV_PATH"
+  fi
   $VENV_PATH/bin/python -m pip install --upgrade pip setuptools wheel > /dev/null
   $VENV_PATH/bin/python -m pip install -r $PIP_REQUIREMENTS_FILE -qq > /dev/null &
   show_loader "\tInstalling python dependencies. "
@@ -267,6 +271,20 @@ create_venv(){
     show_loader "\tInstalling additional Waveshare python dependencies. "
   fi
 
+
+  # Precompile bytecode so the first start does not have to (slow on a Pi Zero).
+  $VENV_PATH/bin/python -m compileall -q "$SRC_PATH" > /dev/null 2>&1 &
+  show_loader "\tPrecompiling python bytecode. "
+}
+
+# Low-resource boards (e.g. Pi Zero W) benefit a lot from the optional OS
+# tuning in tune_low_resource.sh; point the user at it.
+suggest_low_resource_tuning() {
+  local mem_kb
+  mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+  if [[ $(nproc) -le 1 || $mem_kb -lt 1048576 ]]; then
+    echo_header "[•] Low-resource device detected. For better performance run: sudo bash $SCRIPT_DIR/tune_low_resource.sh"
+  fi
 }
 
 install_app_service() {
@@ -346,8 +364,11 @@ install_src() {
   # Check if an existing installation is present
   echo "Installing $APPNAME to $INSTALL_PATH"
   if [[ -d $INSTALL_PATH ]]; then
-    rm -rf "$INSTALL_PATH" > /dev/null
-    show_loader "\tRemoving existing installation found at $INSTALL_PATH"
+    # Keep the existing virtual environment: rebuilding it means reinstalling
+    # every python package, which takes a very long time on a Pi Zero. pip
+    # brings it in line with requirements.txt in create_venv.
+    rm -rf "$INSTALL_PATH/src" "$INSTALL_PATH/cli" > /dev/null
+    show_loader "\tRemoving existing installation found at $INSTALL_PATH (keeping virtual environment)"
   fi
 
   mkdir -p "$INSTALL_PATH"
@@ -433,6 +454,7 @@ fi
 install_app_service
 
 echo "Update JS and CSS files"
-bash $SCRIPT_DIR/update_vendors.sh > /dev/null
+(cd "$SCRIPT_DIR/.." && bash "$SCRIPT_DIR/update_vendors.sh" > /dev/null)
 
+suggest_low_resource_tuning
 ask_for_reboot

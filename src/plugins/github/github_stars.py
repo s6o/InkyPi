@@ -1,3 +1,4 @@
+from .github_render import draw_stars
 import logging
 import requests
 
@@ -21,18 +22,7 @@ def stars_generate_image(plugin_instance, settings, device_config):
         logger.error(f"GitHub graphql request failed: {str(e)}")
         raise RuntimeError(f"GitHub request failure, please check logs")
 
-    template_params = {
-        "repository": github_repository,
-        "stars": stars,
-        "plugin_settings": settings
-    }
-
-    return plugin_instance.render_image(
-        dimensions,
-        "github_stars.html",
-        "github.css",
-        template_params
-    )
+    return draw_stars(dimensions, settings, github_repository, stars)
 
 def fetch_stars(github_repository):
     url = f"https://api.github.com/repos/{github_repository}"

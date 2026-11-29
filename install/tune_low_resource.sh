@@ -1,0 +1,185 @@
+#!/bin/bash
+
+# =============================================================================
+# Script Name: tune_low_resource.sh
+# Description: Optional OS tuning for running InkyPi on low-resource boards
+#              such as the Raspberry Pi Zero W (single core, 512MB RAM).
+#
+#              Every change is idempotent and printed as it is applied. Run it
+#              again at any time; reboot afterwards for config.txt changes.
+#
+# Usage: sudo bash install/tune_low_resource.sh [--keep-desktop] [--keep-bluetooth]
+#
+#   --keep-desktop    Do not switch the boot target to console (multi-user).
+#   --keep-bluetooth  Do not disable Bluetooth.
+#
+# What it does:
+#   * Boots to console instead of the desktop (frees ~100MB RAM and CPU).
+#   * Disables Wi-Fi power saving (main cause of a sluggish web UI).
+#   * Headless display/GPU settings in config.txt: gpu_mem=16, no KMS driver,
+#     no camera/display auto-detect, audio off, Bluetooth off.
+#   * Disables services and timers InkyPi does not need (bluetooth, cups,
+#     udisks2, NFS client helpers, man-db/apt-daily timers, ...).
+#   * Sets the CPU governor to "performance" so renders run at full clock.
+#   * Caps the systemd journal size to reduce SD card writes.
+#
+# To undo: re-enable the services with `systemctl enable --now <name>`,
+# restore /boot/firmware/config.txt from config.txt.inkypi.bak, remove
+# /etc/NetworkManager/conf.d/99-inkypi-wifi-powersave.conf,
+# /etc/systemd/journald.conf.d/99-inkypi.conf, /etc/cloud/cloud-init.disabled
+# and the inkypi-cpu-governor
+# service, and run `systemctl set-default graphical.target`.
+# =============================================================================
+
+set -u
+
+KEEP_DESKTOP=false
+KEEP_BLUETOOTH=false
+for arg in "$@"; do
+  case $arg in
+    --keep-desktop) KEEP_DESKTOP=true ;;
+    --keep-bluetooth) KEEP_BLUETOOTH=true ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
+
+if [ "$EUID" -ne 0 ]; then
+  echo "ERROR: Please run with sudo." >&2
+  exit 1
+fi
+
+CONFIG_TXT=/boot/firmware/config.txt
+[ -f "$CONFIG_TXT" ] || CONFIG_TXT=/boot/config.txt
+
+step() { echo -e "\e[1m==> $1\e[0m"; }
+
+# Set key=value in the [all] section of config.txt (appended at the end, which
+# is always [all] on Raspberry Pi OS), replacing any existing uncommented value.
+set_config_txt() {
+  local key=$1 value=$2
+  if grep -qE "^[[:space:]]*${key}=" "$CONFIG_TXT"; then
+    sed -i -E "s|^[[:space:]]*${key}=.*|${key}=${value}|" "$CONFIG_TXT"
+  else
+    echo "${key}=${value}" >> "$CONFIG_TXT"
+  fi
+  echo "    ${key}=${value}"
+}
+
+# Comment out a line (exact match) in config.txt if present.
+comment_config_txt() {
+  local line=$1
+  if grep -qxF "$line" "$CONFIG_TXT"; then
+    sed -i "s|^${line}\$|#${line}  # disabled by InkyPi tune_low_resource.sh|" "$CONFIG_TXT"
+    echo "    commented out: $line"
+  fi
+}
+
+ensure_config_line() {
+  local line=$1
+  grep -qxF "$line" "$CONFIG_TXT" || echo "$line" >> "$CONFIG_TXT"
+  echo "    $line"
+}
+
+disable_unit() {
+  local unit=$1
+  if systemctl list-unit-files "$unit" --no-legend 2>/dev/null | grep -q .; then
+    systemctl disable --now "$unit" >/dev/null 2>&1 && echo "    disabled $unit"
+  fi
+}
+
+# -----------------------------------------------------------------------------
+if [ "$KEEP_DESKTOP" = false ]; then
+  step "Boot to console instead of the desktop"
+  systemctl set-default multi-user.target >/dev/null
+  echo "    default target: $(systemctl get-default) (takes effect after reboot)"
+fi
+
+# -----------------------------------------------------------------------------
+step "Disable Wi-Fi power saving"
+if [ -d /etc/NetworkManager/conf.d ]; then
+  cat > /etc/NetworkManager/conf.d/99-inkypi-wifi-powersave.conf <<EOF
+# Written by InkyPi tune_low_resource.sh - Wi-Fi power saving makes the web UI
+# very slow to respond on a Pi Zero W. 2 = disable.
+[connection]
+wifi.powersave = 2
+EOF
+  echo "    NetworkManager wifi.powersave = 2"
+fi
+if command -v iw >/dev/null; then
+  iw dev wlan0 set power_save off 2>/dev/null && echo "    wlan0 power_save off (now)"
+fi
+
+# -----------------------------------------------------------------------------
+step "Headless GPU/display settings in $CONFIG_TXT"
+[ -f "$CONFIG_TXT.inkypi.bak" ] || cp "$CONFIG_TXT" "$CONFIG_TXT.inkypi.bak"
+echo "    backup: $CONFIG_TXT.inkypi.bak"
+comment_config_txt "dtoverlay=vc4-kms-v3d"
+comment_config_txt "dtparam=audio=on"
+set_config_txt camera_auto_detect 0
+set_config_txt display_auto_detect 0
+set_config_txt gpu_mem 16
+if [ "$KEEP_BLUETOOTH" = false ]; then
+  ensure_config_line "dtoverlay=disable-bt"
+fi
+
+# -----------------------------------------------------------------------------
+step "Disable services and timers not needed by InkyPi"
+UNITS=(
+  cups.service cups-browsed.service cups.socket cups.path
+  udisks2.service
+  rpcbind.service rpcbind.socket nfs-blkmap.service nfs-client.target
+  ModemManager.service
+  triggerhappy.service triggerhappy.socket
+  man-db.timer
+  apt-daily.timer apt-daily-upgrade.timer
+  dpkg-db-backup.timer
+)
+if [ "$KEEP_BLUETOOTH" = false ]; then
+  UNITS+=(bluetooth.service hciuart.service)
+fi
+for unit in "${UNITS[@]}"; do
+  disable_unit "$unit"
+done
+echo "    note: automatic apt updates are now off; run 'sudo apt update && sudo apt upgrade' manually."
+
+# -----------------------------------------------------------------------------
+# Raspberry Pi OS (Trixie) uses cloud-init only to apply the Raspberry Pi Imager
+# first-boot settings, yet it runs on every boot (~40s on a Pi Zero). Once the
+# first boot has completed it can be disabled.
+if [ -d /etc/cloud ] && [ -f /var/lib/cloud/instance/boot-finished ]; then
+  step "Disable cloud-init (first boot already completed)"
+  touch /etc/cloud/cloud-init.disabled
+  echo "    created /etc/cloud/cloud-init.disabled (delete it to re-enable)"
+fi
+
+# -----------------------------------------------------------------------------
+step "CPU governor: performance"
+cat > /etc/systemd/system/inkypi-cpu-governor.service <<EOF
+[Unit]
+Description=Set CPU governor to performance for InkyPi
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "\$g"; done'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now inkypi-cpu-governor.service >/dev/null 2>&1
+echo "    governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
+
+# -----------------------------------------------------------------------------
+step "Limit journal size"
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/99-inkypi.conf <<EOF
+# Written by InkyPi tune_low_resource.sh - fewer SD card writes.
+[Journal]
+SystemMaxUse=32M
+RuntimeMaxUse=16M
+EOF
+systemctl restart systemd-journald
+echo "    SystemMaxUse=32M RuntimeMaxUse=16M"
+
+echo
+echo "Done. Reboot to apply the config.txt and boot target changes: sudo reboot"

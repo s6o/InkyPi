@@ -1,5 +1,4 @@
 from plugins.base_plugin.base_plugin import BasePlugin
-from openai import OpenAI
 from PIL import Image
 from io import BytesIO
 import base64
@@ -46,6 +45,7 @@ class AIImage(BasePlugin):
 
         image = None
         try:
+            from openai import OpenAI  # heavy import (~16s on Pi Zero), load lazily
             ai_client = OpenAI(api_key = api_key)
 
             if randomize_prompt:

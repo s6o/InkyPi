@@ -13,8 +13,14 @@ RestartSec=60
 KillSignal=SIGINT
 StandardOutput=journal
 StandardError=journal
-CPUQuota=40%
-MemoryMax=200M
+# No CPUQuota: on single-core boards (Pi Zero) a quota throttles every render
+# and web request. A slightly raised nice value keeps SSH and the OS responsive
+# instead.
+Nice=5
+# Soft memory limit: above MemoryHigh the kernel reclaims (zram swap) instead of
+# OOM-killing the app; MemoryMax is the hard ceiling.
+MemoryHigh=250M
+MemoryMax=350M
 
 [Install]
 WantedBy=multi-user.target

@@ -28,6 +28,8 @@ def change_orientation(image, orientation, inverted=False):
     if inverted:
         angle = (angle + 180) % 360
 
+    if angle == 0:
+        return image  # avoid a full-frame copy when no rotation is needed
     return image.rotate(angle, expand=1)
 
 def resize_image(image, desired_size, image_settings=[]):
@@ -39,6 +41,10 @@ def resize_image(image, desired_size, image_settings=[]):
     desired_ratio = desired_width / desired_height
 
     keep_width = "keep-width" in image_settings
+
+    # Already the right size: skip the crop and LANCZOS resample (expensive on a Pi Zero)
+    if (img_width, img_height) == (desired_width, desired_height):
+        return image
 
     x_offset, y_offset = 0,0
     new_width, new_height = img_width,img_height
@@ -81,6 +87,15 @@ def apply_image_enhancement(img, image_settings={}):
 
     return img
 
+# PNG compression level used for images saved by InkyPi. Level 1 is several
+# times faster than Pillow's default (6) on a Pi Zero and files are only
+# slightly bigger.
+PNG_COMPRESS_LEVEL = 1
+
+def save_png(image, path):
+    """Save an image as PNG using fast compression."""
+    image.save(path, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+
 def compute_image_hash(image):
     """Compute SHA-256 hash of an image."""
     image = image.convert("RGB")
@@ -116,8 +131,24 @@ def _find_chromium_binary():
     return None
 
 
+def chromium_unsupported_reason():
+    """Why Chromium cannot run on this machine, or None if it should work.
+
+    Chromium is only built for ARMv7+ (it needs NEON), so it crashes with an
+    illegal instruction on ARMv6 boards such as the Raspberry Pi Zero / Zero W.
+    """
+    import platform
+    if platform.machine().lower().startswith("armv6"):
+        return "Chromium does not run on ARMv6 CPUs (Raspberry Pi Zero / Zero W / 1)"
+    return None
+
+
 def take_screenshot(target, dimensions, timeout_ms=None):
     image = None
+    reason = chromium_unsupported_reason()
+    if reason:
+        logger.error(f"Cannot take screenshot: {reason}")
+        return None
     try:
         # Find available browser binary
         browser = _find_chromium_binary()
@@ -156,6 +187,9 @@ def take_screenshot(target, dimensions, timeout_ms=None):
 
         # Check if the process failed or the output file is missing
         if result.returncode != 0 or not os.path.exists(img_file_path):
+            if result.returncode in (-4, 132):  # SIGILL
+                logger.error("Failed to take screenshot: Chromium crashed with an illegal instruction, "
+                             "this CPU is not supported by Chromium")
             logger.error(f"Failed to take screenshot (return code: {result.returncode})")
             return None
 

@@ -1,0 +1,133 @@
+# InkyPi on a Raspberry Pi Zero WH
+
+Performance work for running InkyPi on a **Raspberry Pi Zero WH** (ARMv6, 1 core @ 1 GHz,
+512 MB RAM) with **Raspbian 13 Trixie 32-bit** and a **Waveshare `epd7in5_V2`** display,
+installed with:
+
+```bash
+sudo bash install/install.sh -W epd7in5_V2
+```
+
+## Results
+
+| | Before | After |
+|---|---|---|
+| InkyPi start (service start → web UI serving), cold boot | ~3 min 30 s | **20 s** |
+| InkyPi restart (warm) | ~3 min 30 s | **9 s** |
+| HTML-based plugins (11 of them) | crash: Chromium SIGILL on ARMv6 | render in 0.5–2.5 s |
+| Weather plugin render | crash | 3.6 s first, **0.43 s** afterwards |
+| Full weather update, request → panel asleep | — | 11 s (≈3.5 s is the panel refresh) |
+| Memory available after boot | 230 MB | 305 MB |
+| InkyPi process RSS | — | 39 MB |
+| Web page load | — | ~0.1 s |
+
+## How the install works (for reference)
+
+`install.sh` copies very little; the app runs from the git checkout:
+
+| Path | What |
+|---|---|
+| `/usr/local/inkypi/src` → `<repo>/src` | symlink, the app runs from the repo |
+| `/usr/local/inkypi/venv_inkypi/` | Python virtual environment |
+| `/usr/local/inkypi/cli/` | plugin CLI |
+| `/usr/local/bin/inkypi` | launcher (`inkypi run`) |
+| `/etc/systemd/system/inkypi.service` | systemd unit |
+| `<repo>/src/config/device.json` | device config, `display_type: epd7in5_V2` |
+| `<repo>/src/display/waveshare_epd/epd7in5_V2.py` | Waveshare driver, downloaded by the installer |
+| `/boot/firmware/config.txt` | SPI/I2C on, `dtoverlay=spi0-2cs` |
+
+Do not move or delete the repo after installing.
+
+## Baseline measurements (Phase 0)
+
+- **Chromium does not run at all.** `chromium-headless-shell` exits with code 132 (`Illegal instruction`):
+  Chromium is built for ARMv7+ with NEON, the Zero's CPU flags are `half thumb fastmult vfp edsp java tls`.
+  11 default plugins (calendar, weather, countdown, year_progress, todo_list, rss, GitHub ×3, ai_text,
+  screenshot) could therefore never produce an image.
+- **Startup imports took 2.5 min** (31 s warm without CPU cap): `openai` 16.2 s, Inky library 5.0 s
+  (loaded although a Waveshare display is used), `flask` 4.4 s, `pi_heif` 2.0 s.
+- **Service capped at `CPUQuota=40%`**: on a single core every render and request ran at 0.4 of the CPU.
+- **Full desktop (lightdm) running**, GPU split 64 MB, Wi-Fi power save on, cloud-init running every boot.
+- Swap: zram already provided by Trixie's `rpi-swap` (no change needed).
+
+## Plan
+
+1. Measure first (above).
+2. Service/OS quick wins: remove CPU cap, relax memory limit, Wi-Fi power save off, headless GPU
+   settings, disable unneeded services, console boot, CPU governor.
+3. Installer: keep the venv on reinstall, precompile bytecode.
+4. Display pipeline: skip the extra full `Clear()` refresh, skip no-op image operations, faster PNG saves.
+5. Python startup/runtime: lazy heavy imports, load only the configured display driver, 2 web threads,
+   browser caching of static assets.
+6. Rendering: rewrite all HTML/Chromium plugins to draw directly with Pillow.
+
+## Implemented changes
+
+### Rendering: Chromium → Pillow
+- New `src/utils/pil_render.py`: `PluginCanvas` reproduces the base `plugin.html` layout (background
+  color/image, margins, frames, 1.5vw padding, text color) and provides text helpers (CSS-style line
+  boxes, wrapping, truncation, font fitting) and a cached icon loader.
+- Ported plugins (old `render/` HTML/CSS removed):
+  - `year_progress`, `countdown`, `todo_list`, `rss`, `ai_text`
+  - `github` (contributions, stars, sponsors) — `github_render.py`, logo/star rasterized to `icons/`
+  - `weather` — `weather_render.py`: header, current conditions, data points, hourly chart
+    (temperature curve + gradient, precipitation bars, rain amounts, icons), forecast with moon phases
+  - `calendar` — `calendar_render.py`: `dayGridMonth`, `dayGrid`, `timeGridDay`, `timeGridWeek`,
+    `timeGrid`, `listMonth`; multi-day bars, overlapping events, "+N more", now indicator, weekends
+    toggle, first day of week, 12h/24h; localized names via **Babel** (new dependency `babel==2.17.0`)
+- Each port was compared side by side with the original Chromium output.
+- `screenshot` cannot be ported (needs a browser); on ARMv6 it now fails immediately with a clear
+  message (`chromium_unsupported_reason()` in `utils/image_utils.py`).
+- Known limitation: the bundled fonts have no CJK glyphs.
+
+### Startup and runtime
+- Lazy imports: `openai` (ai_text, ai_image), `numpy` (clock), `feedparser` (rss, comic),
+  `icalendar`/`recurring_ical_events` (calendar).
+- `display_manager.py` imports only the configured display driver.
+- `inkypi.py`: static JS/CSS/fonts/icons cached by browsers for a day (`static/images` still
+  revalidated); waitress `threads=2` so the UI stays responsive during a refresh.
+- Icon cache with `reducing_gap` resampling (weather 3.6 s → 0.43 s on repeat renders).
+
+### Display pipeline
+- `waveshare_display.py`: the full `Clear()` before every update is off by default
+  (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
+- `image_utils.py`: skip rotation at 0° and resizing when the size already matches;
+  `save_png()` with `compress_level=1` used for the current and plugin images.
+
+### Service and installer
+- `install/inkypi.service`: removed `CPUQuota=40%`; `Nice=5`, `MemoryHigh=250M`, `MemoryMax=350M`.
+- `install/install.sh`: reinstall keeps the virtual environment; bytecode precompiled; vendor download
+  runs from the repo root (it silently failed when run from `install/`); suggests the tuning script on
+  low-resource devices.
+
+### OS tuning: `install/tune_low_resource.sh` (applied on the device)
+```bash
+sudo bash install/tune_low_resource.sh [--keep-desktop] [--keep-bluetooth]
+sudo reboot
+```
+- Boot to console (`multi-user.target`) instead of the desktop
+- Wi-Fi power saving off (NetworkManager `wifi.powersave = 2`)
+- `config.txt`: `gpu_mem=16`, KMS overlay and audio off, camera/display auto-detect off,
+  `dtoverlay=disable-bt` (backup in `config.txt.inkypi.bak`)
+- Disabled: bluetooth, hciuart, cups, udisks2, rpcbind/NFS client, ModemManager, triggerhappy,
+  man-db / apt-daily / apt-daily-upgrade / dpkg-db-backup timers
+  (**run `sudo apt update && sudo apt upgrade` manually**)
+- cloud-init disabled after the first boot (`/etc/cloud/cloud-init.disabled`)
+- CPU governor `performance` (`inkypi-cpu-governor.service`)
+- journald limited to 32 MB
+- The script header documents how to undo each change.
+
+### Docs and tests
+- `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
+- `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
+- `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
+  (64 tests pass; run with `PYTHONPATH=src pytest tests`).
+
+## Remaining ideas
+
+- **OS boot** still takes ~2 min 20 s before InkyPi starts: NetworkManager triggers Raspberry Pi OS's
+  netplan generator (a Python process, ~20 s per run on this CPU) twice.
+- **Clock plugin** is now the slowest render (6.5 s, numpy gradient); could be optimized.
+- **Waveshare driver** `ReadBusy()` busy-polls the panel without sleeping during a refresh (100% CPU
+  for ~3.5 s); it is downloaded from Waveshare and not part of this repo.
+- Set the device **timezone** in InkyPi settings (unset defaults to America/New_York).

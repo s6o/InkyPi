@@ -1,6 +1,6 @@
 from plugins.base_plugin.base_plugin import BasePlugin
 from PIL import Image
-from utils.image_utils import take_screenshot
+from utils.image_utils import take_screenshot, chromium_unsupported_reason
 import logging
 
 logger = logging.getLogger(__name__)
@@ -15,6 +15,10 @@ class Screenshot(BasePlugin):
         dimensions = device_config.get_resolution()
         if device_config.get_config("orientation") == "vertical":
             dimensions = dimensions[::-1]
+
+        reason = chromium_unsupported_reason()
+        if reason:
+            raise RuntimeError(f"The Screenshot plugin needs Chromium. {reason}.")
 
         logger.info(f"Taking screenshot of url: {url}")
 

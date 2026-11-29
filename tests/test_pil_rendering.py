@@ -1,0 +1,122 @@
+"""Smoke tests for the Pillow based plugin rendering (no network, no Chromium)."""
+
+from datetime import datetime, timedelta
+
+import pytest
+import pytz
+from PIL import Image
+
+from plugins.calendar.calendar_render import render_calendar
+from plugins.countdown.countdown import Countdown
+from plugins.github.github_render import draw_contributions, draw_sponsors, draw_stars
+from plugins.todo_list.todo_list import TodoList
+from plugins.weather.weather_render import render_weather
+from plugins.year_progress.year_progress import YearProgress
+from utils.pil_render import PluginCanvas, fit_font, wrap_text
+
+SIZES = [(800, 480), (480, 800), (250, 122)]
+STYLE = {"selectedFrame": "Rectangle", "backgroundOption": "color", "backgroundColor": "#ffffff",
+         "textColor": "#000000"}
+
+
+def assert_image(img, size):
+    assert isinstance(img, Image.Image)
+    assert img.size == size
+    # something was drawn: not a single flat color
+    assert len(img.convert("L").getcolors(maxcolors=1 << 16) or []) > 1
+
+
+@pytest.mark.parametrize("frame", ["None", "Rectangle", "Top and Bottom", "Corner"])
+def test_canvas_content_box_inside_image(frame):
+    canvas = PluginCanvas((800, 480), {"selectedFrame": frame, "topMargin": "20"})
+    x0, y0, x1, y1 = canvas.box
+    assert 0 < x0 < x1 < 800 and 20 <= y0 < y1 < 480
+
+
+def test_wrap_and_fit():
+    canvas = PluginCanvas((400, 300), {})
+    font = canvas.font(20)
+    lines = wrap_text(canvas.draw, "a fairly long sentence that has to wrap " * 3, font, 200)
+    assert len(lines) > 1
+    assert all(canvas.text_size(line, font)[0] <= 200 for line in lines)
+    fitted = fit_font(canvas.draw, "Hello world", 100, 40)
+    assert canvas.text_size("Hello world", fitted)[0] <= 100
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_simple_plugins(size):
+    assert_image(YearProgress.draw_progress(size, STYLE, 2026, 91, 32), size)
+    assert_image(Countdown.draw_countdown(size, STYLE, "Vacation", "June 20, 2027", 203, "Days Left"), size)
+    lists = [{"title": "Groceries", "elements": [f"Item {i}" for i in range(20)]},
+             {"title": "Chores", "elements": ["Laundry"]}]
+    for style in ["disc", "square", "decimal", "lower-roman", "lower-alpha", "none"]:
+        assert_image(TodoList.draw_lists(size, STYLE, "Weekend", lists, style, 1), size)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_github_views(size):
+    days = [{"contributionCount": i % 5, "date": "2026-01-01", "color": "#40c463"} for i in range(7)]
+    grid = [list(days) for _ in range(53)]
+    metrics = [{"title": "Contributions", "value": 1034}, {"title": "Current Streak", "value": 2},
+               {"title": "Longest Streak", "value": 17}]
+    assert_image(draw_contributions(size, STYLE, "octocat", grid, [{"name": "Feb", "index": 4}], metrics), size)
+    assert_image(draw_stars(size, STYLE, "fatihak/InkyPi", 1234), size)
+    assert_image(draw_sponsors(size, STYLE, "octocat", 20), size)
+
+
+def _calendar_events(now):
+    day = now.date()
+    return [
+        {"title": "All day", "start": day.isoformat(), "allDay": True,
+         "backgroundColor": "#007BFF", "textColor": "#ffffff"},
+        {"title": "Trip", "start": (day + timedelta(days=1)).isoformat(),
+         "end": (day + timedelta(days=4)).isoformat(), "allDay": True,
+         "backgroundColor": "#007BFF", "textColor": "#ffffff"},
+        {"title": "Meeting", "start": now.replace(hour=10, minute=0).isoformat(),
+         "end": now.replace(hour=11, minute=30).isoformat(), "allDay": False,
+         "backgroundColor": "#ff0000", "textColor": "#ffffff"},
+        {"title": "Overlap", "start": now.replace(hour=10, minute=30).isoformat(),
+         "end": now.replace(hour=12, minute=0).isoformat(), "allDay": False,
+         "backgroundColor": "#00ff00", "textColor": "#000000"},
+    ]
+
+
+@pytest.mark.parametrize("view", ["dayGridMonth", "dayGrid", "timeGridDay", "timeGridWeek", "timeGrid",
+                                  "listMonth"])
+@pytest.mark.parametrize("size", SIZES)
+def test_calendar_views(view, size):
+    tz = pytz.timezone("Europe/Helsinki")
+    now = datetime.now(tz).replace(hour=12, minute=0, second=0, microsecond=0)
+    settings = dict(STYLE, displayTitle="true", displayEventTime="true", displayWeekends="true",
+                    displayNowIndicator="true", weekStartDay="1", startTimeInterval="07",
+                    endTimeInterval="21", displayWeeks="3", language="en")
+    img = render_calendar(size, view, _calendar_events(now), now, tz, settings, "24h", 1)
+    assert_image(img, size)
+
+
+def test_calendar_no_events_and_12h():
+    tz = pytz.timezone("America/New_York")
+    now = datetime.now(tz)
+    for view in ["listMonth", "timeGridWeek"]:
+        img = render_calendar((800, 480), view, [], now, tz, {"displayWeekends": "false"}, "12h", 1)
+        assert img.size == (800, 480)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_weather_dashboard(size):
+    hourly = [{"time": f"{h:02d}:00", "temperature": h % 7, "precipitation": (h % 4) / 4,
+               "rain": 0.2 if h % 3 == 0 else 0, "icon": ""} for h in range(24)]
+    forecast = [{"day": d, "high": 5, "low": 1, "icon": "", "moon_phase_pct": "50",
+                 "moon_phase_icon": ""} for d in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]]
+    params = {
+        "title": "Helsinki", "current_date": "Sunday, November 29", "current_day_icon": "",
+        "current_temperature": "2", "feels_like": "-5", "temperature_unit": "°C", "units": "metric",
+        "forecast": forecast, "hourly_forecast": hourly, "last_refresh_time": "2026-11-29 20:00",
+        "data_points": [{"label": "Wind", "measurement": 9.2, "unit": "m/s", "icon": "", "arrow": "↗"},
+                        {"label": "Humidity", "measurement": 85, "unit": "%", "icon": ""}],
+    }
+    settings = dict(STYLE, displayMetrics="true", displayGraph="true", displayGraphIcons="true",
+                    displayRain="true", displayForecast="true", forecastDays="5", moonPhase="true",
+                    displayRefreshTime="true")
+    assert_image(render_weather(size, params, settings), size)
+    assert_image(render_weather(size, params, {"displayForecast": "true", "forecastDays": "3"}), size)

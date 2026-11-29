@@ -125,6 +125,21 @@ When a plugin is added to a playlist, a "Plugin Instance" is created, and its se
     });
     ```
 
+## Generating Images with Pillow (recommended)
+
+The built-in plugins draw directly with Pillow using the helpers in `src/utils/pil_render.py`. This is fast and works on every board, including the ARMv6 Pi Zero / Zero W, where Chromium (needed for HTML rendering) does not run.
+
+`PluginCanvas(dimensions, settings)` applies the common style settings (background color or image, margins, frame and text color) and exposes the content area as `canvas.box`. Helpers such as `canvas.line`, `canvas.centered_text`, `canvas.wrap`, `canvas.fit_font` and `paste_icon` cover text layout and icons. See `plugins/year_progress/year_progress.py` for a small example.
+
+```python
+from utils.pil_render import PluginCanvas
+
+canvas = PluginCanvas(dimensions, settings)
+font = canvas.font(canvas.vh(10), "bold")
+canvas.centered_text(canvas.box[1], "Hello", font)
+return canvas.image
+```
+
 ## Generating Images by Rendering HTML and CSS
 
 For more complex plugins or dashboards that display dynamic content, you can generate images from HTML and CSS files.

@@ -2,9 +2,8 @@ import os
 from utils.app_utils import resolve_path, get_font
 from plugins.base_plugin.base_plugin import BasePlugin
 from plugins.calendar.constants import LOCALE_MAP, FONT_SIZES
+from plugins.calendar.calendar_render import render_calendar
 from PIL import Image, ImageColor, ImageDraw, ImageFont
-import icalendar
-import recurring_ical_events
 from io import BytesIO
 import logging
 import requests
@@ -54,26 +53,14 @@ class Calendar(BasePlugin):
         if view == 'timeGridWeek' and settings.get("displayPreviousDays") != "true":
             view = 'timeGrid'
 
-        template_params = {
-            "view": view,
-            "events": events,
-            "current_dt": current_dt.replace(minute=0, second=0, microsecond=0).isoformat(),
-            "timezone": timezone,
-            "plugin_settings": settings,
-            "time_format": time_format,
-            "font_scale": FONT_SIZES.get(settings.get("fontSize", "normal"))
-        }
-
-        image = self.render_image(dimensions, "calendar.html", "calendar.css", template_params)
-
-        if not image:
-            raise RuntimeError("Failed to take screenshot, please check logs.")
-        return image
+        return render_calendar(dimensions, view, events, current_dt, tz, settings, time_format,
+                               FONT_SIZES.get(settings.get("fontSize", "normal"), 1))
     
     def fetch_ics_events(self, calendar_urls, colors, tz, start_range, end_range):
         parsed_events = []
 
         for calendar_url, color in zip(calendar_urls, colors):
+            import recurring_ical_events  # loaded lazily to speed up startup
             cal = self.fetch_calendar(calendar_url)
             events = recurring_ical_events.of(cal).between(start_range, end_range)
             contrast_color = self.get_contrast_color(color)
@@ -144,6 +131,7 @@ class Calendar(BasePlugin):
         try:
             response = requests.get(calendar_url, timeout=30)
             response.raise_for_status()
+            import icalendar  # loaded lazily to speed up startup
             return icalendar.Calendar.from_ical(response.text)
         except Exception as e:
             raise RuntimeError(f"Failed to fetch iCalendar url: {str(e)}")

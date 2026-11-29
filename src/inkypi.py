@@ -53,7 +53,22 @@ else:
     PORT = 80
     logger.info("Starting InkyPi in PRODUCTION mode on port 80")
 logging.getLogger('waitress.queue').setLevel(logging.ERROR)
-app = Flask(__name__)
+class InkyPiFlask(Flask):
+    """Flask app that lets browsers cache static assets.
+
+    Serving JS/CSS/fonts/icons on every page load is slow on a Pi Zero, so
+    they are cached for a day. Files under static/images (e.g. the current
+    display image) change at runtime and are always revalidated.
+    """
+    STATIC_MAX_AGE = 24 * 60 * 60
+
+    def get_send_file_max_age(self, filename):
+        if (request.endpoint == "static" and filename
+                and not filename.replace("\\", "/").startswith("images/")):
+            return self.STATIC_MAX_AGE
+        return super().get_send_file_max_age(filename)
+
+app = InkyPiFlask(__name__)
 template_dirs = [
    os.path.join(os.path.dirname(__file__), "templates"),    # Default template folder
    os.path.join(os.path.dirname(__file__), "plugins"),      # Plugin templates
@@ -112,6 +127,7 @@ if __name__ == '__main__':
             except:
                 pass  # Ignore if we can't get the IP
 
-        serve(app, host="0.0.0.0", port=PORT, threads=1)
+        # 2 threads so the web UI stays responsive while a manual refresh is rendering
+        serve(app, host="0.0.0.0", port=PORT, threads=2)
     finally:
         refresh_task.stop()

@@ -1,3 +1,4 @@
+from .github_render import draw_sponsors
 import requests
 import logging
 
@@ -47,18 +48,7 @@ def sponsors_generate_image(plugin_instance, settings, device_config):
     data = fetch_sponsorships(github_username, api_key)
     total_per_month = calculate_monthly_total(data)
 
-    template_params = {
-        "username": github_username,
-        "total_per_month": total_per_month,
-        "plugin_settings": settings
-    }
-
-    return plugin_instance.render_image(
-        dimensions,
-        "github_sponsors.html",
-        "github.css",
-        template_params
-    )
+    return draw_sponsors(dimensions, settings, github_username, total_per_month)
 
 # -------------------------
 # Helper functions

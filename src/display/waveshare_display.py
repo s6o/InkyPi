@@ -123,8 +123,12 @@ class WaveshareDisplay(AbstractDisplay):
         # Assume device was in sleep mode.
         self.epd_display_init()
 
-        # Clear residual pixels before updating the image.
-        self.epd_display.Clear()
+        # Optionally clear residual pixels before updating the image. A full
+        # refresh already redraws every pixel, so the extra clear (another full
+        # refresh cycle, ~4s on a 7.5" panel) is off by default. Enable it with
+        # "waveshare_clear_before_display": true in device.json if you see ghosting.
+        if self.device_config.get_config("waveshare_clear_before_display", default=False):
+            self.epd_display.Clear()
 
         # Display the image on the WS display.
         if not self.bi_color_display:

@@ -1,3 +1,4 @@
+from .github_render import draw_contributions
 import requests
 import logging
 from datetime import datetime, date, timedelta
@@ -40,20 +41,7 @@ def contributions_generate_image(plugin_instance, settings, device_config):
     grid, month_positions = parse_contributions(data, colors)
     metrics = calculate_metrics(data)
 
-    template_params = {
-        "username": github_username,
-        "grid": grid,
-        "month_positions": month_positions,
-        "metrics": metrics,
-        "plugin_settings": settings
-    }
-
-    return plugin_instance.render_image(
-        dimensions,
-        "github_contributions.html",
-        "github.css",
-        template_params
-    )
+    return draw_contributions(dimensions, settings, github_username, grid, month_positions, metrics)
 
 # -------------------------
 # Helper functions

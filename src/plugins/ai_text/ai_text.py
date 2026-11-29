@@ -1,8 +1,8 @@
 from plugins.base_plugin.base_plugin import BasePlugin
 from utils.app_utils import resolve_path
-from openai import OpenAI
 from PIL import Image, ImageDraw, ImageFont
 from utils.image_utils import resize_image
+from utils.pil_render import PluginCanvas, line_height
 from io import BytesIO
 from datetime import datetime
 import requests
@@ -39,6 +39,7 @@ class AIText(BasePlugin):
             raise RuntimeError("Text Prompt is required.")
 
         try:
+            from openai import OpenAI  # heavy import (~16s on Pi Zero), load lazily
             ai_client = OpenAI(api_key = api_key)
             prompt_response = AIText.fetch_text_prompt(ai_client, text_model, text_prompt)
         except Exception as e:
@@ -49,15 +50,35 @@ class AIText(BasePlugin):
         if device_config.get_config("orientation") == "vertical":
             dimensions = dimensions[::-1]
 
-        image_template_params = {
-            "title": title,
-            "content": prompt_response,
-            "plugin_settings": settings
-        }
-        
-        image = self.render_image(dimensions, "ai_text.html", "ai_text.css", image_template_params)
+        return AIText.draw_text(dimensions, settings, title, prompt_response)
 
-        return image
+    @staticmethod
+    def draw_text(dimensions, settings, title, content):
+        canvas = PluginCanvas(dimensions, settings)
+        cw, ch = canvas.box_width, canvas.box_height
+        gap = canvas.vh(1)
+
+        title_font = canvas.font(min(ch * 0.10, cw * 0.08), "bold") if title else None
+        title_lines = canvas.wrap(title, title_font, cw, max_lines=2) if title else []
+
+        content_font = canvas.font(min(ch * 0.06, cw * 0.05))
+        max_content_h = ch * 0.8
+        content_lines = canvas.wrap(content.strip(), content_font, cw)
+        lh = line_height(content_font, 1.45)
+        max_lines = max(1, int(max_content_h // lh))
+        if len(content_lines) > max_lines:
+            content_lines = content_lines[:max_lines]
+
+        title_h = len(title_lines) * line_height(title_font, 1.2) if title_font else 0
+        total = title_h + (gap if title_lines else 0) + len(content_lines) * lh
+        y = canvas.box[1] + (ch - total) / 2
+        for line in title_lines:
+            y = canvas.centered_text(y, line, title_font, 1.2)
+        if title_lines:
+            y += gap
+        for line in content_lines:
+            y = canvas.centered_text(y, line, content_font, 1.45)
+        return canvas.image
     
     @staticmethod
     def fetch_text_prompt(ai_client, model, text_prompt):

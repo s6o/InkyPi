@@ -1,4 +1,5 @@
 from plugins.base_plugin.base_plugin import BasePlugin
+from plugins.weather.weather_render import render_weather
 from PIL import Image
 import os
 import requests
@@ -136,11 +137,7 @@ class Weather(BasePlugin):
             last_refresh_time = now.strftime("%Y-%m-%d %I:%M %p")
         template_params["last_refresh_time"] = last_refresh_time
 
-        image = self.render_image(dimensions, "weather.html", "weather.css", template_params)
-
-        if not image:
-            raise RuntimeError("Failed to take screenshot, please check logs.")
-        return image
+        return render_weather(dimensions, template_params, settings)
 
     def parse_weather_data(self, weather_data, aqi_data, tz, units, time_format, lat):
         current = weather_data.get("current")
