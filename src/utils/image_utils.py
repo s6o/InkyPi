@@ -11,7 +11,8 @@ import shutil
 logger = logging.getLogger(__name__)
 
 def get_image(image_url):
-    response = requests.get(image_url, timeout=30)
+    from utils.http_client import get_http_session
+    response = get_http_session().get(image_url, timeout=30)
     img = None
     if 200 <= response.status_code < 300 or response.status_code == 304:
         img = Image.open(BytesIO(response.content))
@@ -205,10 +206,63 @@ def take_screenshot(target, dimensions, timeout_ms=None):
 
     return image
 
+def draft_for_display(img, dimensions):
+    """Let the JPEG decoder decode at a reduced scale (1/2 .. 1/8) that still
+    covers the display. Much faster on a Pi Zero than decoding a full 12MP
+    photo. No-op for other formats or after loading.
+
+    The requested size is swapped for photos whose EXIF orientation rotates
+    them by 90 degrees, so the image still covers the display after
+    ImageOps.exif_transpose."""
+    w, h = int(dimensions[0]), int(dimensions[1])
+    try:
+        if img.getexif().get(0x0112, 1) in (5, 6, 7, 8):
+            w, h = h, w
+        img.draft("RGB", (w, h))
+    except Exception:
+        pass
+    return img
+
+
+def fit_image(img, dimensions, method=Image.LANCZOS):
+    """Like ImageOps.fit (center crop to the aspect ratio, then resize) but in a
+    single resize call with reducing_gap, which is much faster for large images."""
+    w, h = img.size
+    tw, th = int(dimensions[0]), int(dimensions[1])
+    target_ratio = tw / th
+    if w / h > target_ratio:
+        crop_w = h * target_ratio
+        box = ((w - crop_w) / 2, 0, (w + crop_w) / 2, h)
+    else:
+        crop_h = w / target_ratio
+        box = (0, (h - crop_h) / 2, w, (h + crop_h) / 2)
+    return img.resize((tw, th), method, box=box, reducing_gap=2.0)
+
+
+def contain_image(img, dimensions, method=Image.LANCZOS):
+    """Like ImageOps.contain (fit inside dimensions, keep aspect) using reducing_gap."""
+    w, h = img.size
+    scale = min(dimensions[0] / w, dimensions[1] / h)
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    if size == img.size:
+        return img
+    return img.resize(size, method, reducing_gap=2.0)
+
+
+def pad_image_color(img, dimensions, color):
+    """Like ImageOps.pad: contain the image and center it on a solid color."""
+    img = contain_image(img, dimensions)
+    bkg = Image.new(img.mode, tuple(int(d) for d in dimensions), color)
+    bkg.paste(img, ((bkg.width - img.width) // 2, (bkg.height - img.height) // 2))
+    return bkg
+
+
 def pad_image_blur(img: Image, dimensions: tuple[int, int]) -> Image:
-    bkg = ImageOps.fit(img, dimensions)
+    img = contain_image(img, dimensions)
+    # The background is blurred anyway, so build it from the already shrunk
+    # image instead of resizing the full-size original a second time.
+    bkg = ImageOps.fit(img, dimensions, method=Image.BILINEAR)
     bkg = bkg.filter(ImageFilter.BoxBlur(8))
-    img = ImageOps.contain(img, dimensions)
 
     img_size = img.size
     bkg.paste(img, ((dimensions[0] - img_size[0]) // 2, (dimensions[1] - img_size[1]) // 2))

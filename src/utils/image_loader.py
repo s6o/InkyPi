@@ -9,6 +9,7 @@ and high-performance strategies on capable devices (Pi 3/4).
 from PIL import Image, ImageOps
 from io import BytesIO
 from utils.http_client import get_http_session
+from utils.image_utils import draft_for_display
 import logging
 import gc
 import psutil
@@ -197,8 +198,9 @@ class AdaptiveImageLoader:
             logger.info(f"Loaded image: {original_size[0]}x{original_size[1]} ({img.mode} mode, {original_pixels/1_000_000:.1f}MP)")
 
             if resize:
-                # Apply draft mode for massive memory savings during decode
-                img.draft('RGB', (dimensions[0] * 2, dimensions[1] * 2))
+                # Apply draft mode for massive memory savings during decode:
+                # JPEGs are decoded at the smallest scale that still covers the display
+                draft_for_display(img, dimensions)
                 logger.debug(f"Draft mode applied - PIL will decode at reduced resolution")
 
                 # Force load with draft mode
@@ -207,10 +209,14 @@ class AdaptiveImageLoader:
 
                 img = self._process_and_resize(img, dimensions, original_size)
             else:
+                # Not resized to the display here (the caller pads/crops), but
+                # still decode JPEGs at a reduced scale that covers the display.
+                if dimensions:
+                    draft_for_display(img, dimensions)
                 # Even without resizing, apply EXIF orientation correction
                 img = ImageOps.exif_transpose(img)
                 if img.size != original_size:
-                    logger.debug(f"EXIF orientation applied: {original_size[0]}x{original_size[1]} -> {img.size[0]}x{img.size[1]}")
+                    logger.debug(f"Decoded/EXIF-corrected size: {original_size[0]}x{original_size[1]} -> {img.size[0]}x{img.size[1]}")
 
             return img
 
@@ -342,7 +348,6 @@ class AdaptiveImageLoader:
             logger.debug(f"Stage 1: Downsampling to ~{intermediate_size[0]}x{intermediate_size[1]} using NEAREST")
             img.thumbnail(intermediate_size, Image.NEAREST)
             logger.debug(f"Stage 1 complete: {img.size[0]}x{img.size[1]}")
-            gc.collect()
 
             # Stage 2: High-quality resize to exact dimensions
             logger.debug(f"Stage 2: Final resize to {dimensions[0]}x{dimensions[1]} using LANCZOS")
@@ -352,10 +357,6 @@ class AdaptiveImageLoader:
             # Direct resize with BICUBIC (fast, sufficient quality for e-ink)
             logger.debug(f"Resizing directly from {img.size[0]}x{img.size[1]} to {dimensions[0]}x{dimensions[1]}")
             img = ImageOps.fit(img, dimensions, method=Image.BICUBIC)
-
-        # Explicit garbage collection
-        gc.collect()
-        logger.debug("Garbage collection completed")
 
         return img
 

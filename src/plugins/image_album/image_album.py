@@ -4,7 +4,7 @@ from random import choice
 from PIL import Image, ImageColor, ImageOps
 from utils.http_client import get_http_session
 from plugins.base_plugin.base_plugin import BasePlugin
-from utils.image_utils import pad_image_blur
+from utils.image_utils import pad_image_blur, pad_image_color, fit_image
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +239,7 @@ class ImageAlbum(BasePlugin):
                     settings.get('backgroundColor') or "white",
                     img.mode
                 )
-                img = ImageOps.pad(img, dimensions, color=background_color, method=Image.Resampling.LANCZOS)
+                img = pad_image_color(img, dimensions, background_color)
         # else: loader already resized to fit with proper aspect ratio
 
         logger.info("=== Image Album Plugin: Image generation complete ===")

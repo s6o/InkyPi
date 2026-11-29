@@ -23,6 +23,7 @@ Flow:
 
 from plugins.base_plugin.base_plugin import BasePlugin
 from PIL import Image, UnidentifiedImageError
+from utils.image_utils import draft_for_display
 from io import BytesIO
 from utils.http_client import get_http_session
 import logging
@@ -49,11 +50,6 @@ class Wpotd(BasePlugin):
         logger.info(f"Fetching Wikipedia Picture of the Day for: {datetofetch}")
         logger.debug(f"Settings: shrink_to_fit={settings.get('shrinkToFitWpotd', 'false')}, randomize={settings.get('randomizeWpotd', 'false')}")
 
-        data = self._fetch_potd(datetofetch)
-        picurl = data["image_src"]
-        logger.info(f"Image URL: {picurl}")
-        logger.debug(f"Image filename: {data.get('filename', 'Unknown')}")
-
         # Get dimensions
         max_width, max_height = device_config.get_resolution()
         if device_config.get_config("orientation") == "vertical":
@@ -61,6 +57,11 @@ class Wpotd(BasePlugin):
             logger.debug(f"Vertical orientation detected, dimensions: {max_width}x{max_height}")
 
         dimensions = (max_width, max_height)
+
+        data = self._fetch_potd(datetofetch, dimensions)
+        picurl = data["image_src"]
+        logger.info(f"Image URL: {picurl}")
+        logger.debug(f"Image filename: {data.get('filename', 'Unknown')}")
 
         # Use adaptive loader if shrink-to-fit is enabled
         shrink_to_fit = settings.get("shrinkToFitWpotd") == "true"
@@ -115,7 +116,9 @@ class Wpotd(BasePlugin):
                 session = get_http_session()
                 response = session.get(url, headers=self.HEADERS, timeout=10)
             response.raise_for_status()
-            return Image.open(BytesIO(response.content))
+            image = Image.open(BytesIO(response.content))
+            # crop-to-fill happens later; decode JPEGs at a scale that still covers the display
+            return draft_for_display(image, dimensions) if dimensions else image
 
         except UnidentifiedImageError as e:
             logger.error(f"Unsupported image format at {url}: {str(e)}")
@@ -124,7 +127,7 @@ class Wpotd(BasePlugin):
             logger.error(f"Failed to load WPOTD image from {url}: {str(e)}")
             raise RuntimeError("Failed to load WPOTD image.")
 
-    def _fetch_potd(self, cur_date: date) -> Dict[str, Any]:
+    def _fetch_potd(self, cur_date: date, dimensions: tuple = None) -> Dict[str, Any]:
         title = f"Template:POTD/{cur_date.isoformat()}"
         params = {
             "action": "query",
@@ -141,7 +144,7 @@ class Wpotd(BasePlugin):
             logger.error(f"Failed to retrieve POTD filename for {cur_date}: {e}")
             raise RuntimeError("Failed to retrieve POTD filename.")
 
-        image_src = self._fetch_image_src(filename)
+        image_src = self._fetch_image_src(filename, dimensions)
 
         return {
             "filename": filename,
@@ -150,21 +153,49 @@ class Wpotd(BasePlugin):
             "date": cur_date
         }
 
-    def _fetch_image_src(self, filename: str) -> str:
+    # Thumbnail widths Wikimedia serves (non-standard widths may be rejected)
+    THUMB_WIDTHS = (250, 330, 500, 960, 1280, 1920, 3840)
+
+    def _fetch_image_src(self, filename: str, dimensions: tuple = None) -> str:
+        """URL of the picture: a Wikimedia thumbnail just large enough to cover
+        the display when possible (originals are often 5-20 MB, slow to
+        download and decode on a Pi Zero), otherwise the original file."""
         params = {
             "action": "query",
             "format": "json",
             "prop": "imageinfo",
-            "iiprop": "url",
+            "iiprop": "url|size",
             "titles": filename
         }
         data = self._make_request(params)
         try:
             page = next(iter(data["query"]["pages"].values()))
-            return page["imageinfo"][0]["url"]
+            info = page["imageinfo"][0]
         except (KeyError, IndexError, StopIteration) as e:
             logger.error(f"Failed to retrieve image URL for {filename}: {e}")
             raise RuntimeError("Failed to retrieve image URL.")
+
+        url = info["url"]
+        width, height = info.get("width"), info.get("height")
+        if not dimensions or not width or not height:
+            return url
+
+        # width needed so the image covers the display in both directions
+        needed = max(dimensions[0], dimensions[1] * width / height)
+        thumb_width = next((w for w in self.THUMB_WIDTHS if w >= needed), None)
+        if thumb_width is None or (thumb_width >= width and not url.lower().endswith(".svg")):
+            return url  # original is already small enough
+
+        try:
+            thumb = self._make_request(dict(params, iiprop="url", iiurlwidth=thumb_width))
+            thumb_page = next(iter(thumb["query"]["pages"].values()))
+            thumb_url = thumb_page["imageinfo"][0].get("thumburl")
+            if thumb_url:
+                logger.info(f"Using {thumb_width}px thumbnail instead of the {width}x{height} original")
+                return thumb_url
+        except Exception as e:
+            logger.warning(f"Could not get thumbnail for {filename}, using original: {e}")
+        return url
 
     def _make_request(self, params: Dict[str, Any]) -> Dict[str, Any]:
         try:

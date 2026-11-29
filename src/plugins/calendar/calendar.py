@@ -7,6 +7,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 from io import BytesIO
 import logging
 import requests
+from utils.http_client import get_http_session
 from datetime import datetime, timedelta
 import pytz
 
@@ -129,7 +130,7 @@ class Calendar(BasePlugin):
         if calendar_url.startswith("webcal://"):
             calendar_url = calendar_url.replace("webcal://", "https://")
         try:
-            response = requests.get(calendar_url, timeout=30)
+            response = get_http_session().get(calendar_url, timeout=30)
             response.raise_for_status()
             import icalendar  # loaded lazily to speed up startup
             return icalendar.Calendar.from_ical(response.text)

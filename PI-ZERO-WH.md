@@ -17,6 +17,10 @@ sudo bash install/install.sh -W epd7in5_V2
 | HTML-based plugins (11 of them) | crash: Chromium SIGILL on ARMv6 | render in 0.5–2.5 s |
 | Weather plugin render | crash | 3.6 s first, **0.43 s** afterwards |
 | Clock (Gradient face) render | 3.4 s + 3.4 s numpy import on first use | **0.44 s**, no numpy |
+| Image Folder, 12 MP photo (crop / blurred padding) | 6.0 s / 7.7 s | **0.95 s / 1.2 s** |
+| Image Upload, 12 MP photo / large PNG with blurred padding | 2.1 s / 4.4 s | **0.8 s / 2.7 s** |
+| Wikipedia Picture of the Day | 4.7 s (full-size original) | **1.2 s** |
+| Newspaper / APOD | 3.2 s / 1.3 s | **1.6 s / 1.0 s** |
 | Full weather update, request → panel asleep | — | 11 s (≈3.5 s is the panel refresh) |
 | Memory available after boot | 230 MB | 305 MB |
 | InkyPi process RSS | — | 39 MB |
@@ -114,6 +118,27 @@ Do not move or delete the repo after installing.
 - Fixed a crash of the Gradient Clock on small displays (e.g. 250×122): hand caps got a negative radius.
 - Digital, Divided and Word faces were already fast (0.09–0.26 s).
 
+### Image plugins and network
+Measured in-process on the Pi Zero (warm, as in the running service) with a 12 MP JPEG and a
+3000×2250 PNG; timings are in the results table above.
+- JPEGs are decoded at a reduced scale (draft mode, 1/2–1/8) that still covers the display, also
+  when a plugin loads the image without resizing (Image Folder, Image Upload with padding, Wikipedia
+  POTD, RSS thumbnails). The requested size follows the photo's EXIF orientation, so rotated photos
+  still cover the display (`draft_for_display()` in `utils/image_utils.py`).
+- New `fit_image()` / `contain_image()` / `pad_image_color()` replace `ImageOps.fit/contain/pad`: one
+  resize with `reducing_gap` (crop box included) instead of a full-size LANCZOS pass; output matches
+  `ImageOps` (mean difference ≤ 0.35/255). `pad_image_blur()` builds the blurred background from the
+  already shrunk photo instead of resizing the original a second time.
+- Removed two `gc.collect()` calls per image in the low-memory loader (~0.3 s on the Zero).
+- Weather, calendar, RSS, GitHub and `get_image()` use the shared HTTP session
+  (`utils/http_client.py`) instead of `requests.get`: each new SSL context loads the CA bundle
+  (~0.37 s on the Zero) and connections are reused.
+- Wikipedia POTD downloads a standard-size Wikimedia thumbnail just large enough to cover the display
+  (e.g. 960 px instead of a 5714×8604 original). This also makes video/SVG pictures of the day work
+  (Wikimedia serves a JPEG/PNG still).
+- Remaining time is mostly network (Image URL / Unsplash / APOD depend on the source image size) and
+  PNG decoding (no reduced-scale decode for PNG).
+
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
@@ -147,7 +172,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (75 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
+  (76 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 

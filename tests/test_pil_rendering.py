@@ -156,3 +156,26 @@ def test_conic_gradient_colors():
     halfway = img.getpixel((100, 190))           # 6 o'clock
     assert just_after_start[0] < 30 and just_before_end[0] > 225
     assert 100 < halfway[0] < 155 and halfway[3] == 255
+
+
+def test_wpotd_picks_smallest_covering_thumbnail():
+    import json
+    import os
+    from plugins.wpotd.wpotd import Wpotd
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    plugin = Wpotd(json.load(open(os.path.join(src, "plugins", "wpotd", "plugin-info.json"))))
+    calls = []
+
+    def fake_request(params):
+        calls.append(params)
+        info = {"url": "https://up/orig.jpg", "width": 4000, "height": 1000}
+        if "iiurlwidth" in params:
+            info["thumburl"] = f"https://up/{params['iiurlwidth']}px.jpg"
+        return {"query": {"pages": {"1": {"imageinfo": [info]}}}}
+
+    plugin._make_request = fake_request
+    # 4:1 panorama on 800x480: needs 480 * 4 = 1920px width to cover the height
+    assert plugin._fetch_image_src("File:x.jpg", (800, 480)) == "https://up/1920px.jpg"
+    # without dimensions the original is used and no thumbnail is requested
+    calls.clear()
+    assert plugin._fetch_image_src("File:x.jpg") == "https://up/orig.jpg" and len(calls) == 1

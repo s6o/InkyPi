@@ -4,7 +4,7 @@ import logging
 import random
 import os
 
-from utils.image_utils import pad_image_blur
+from utils.image_utils import pad_image_blur, pad_image_color, fit_image
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class ImageUpload(BasePlugin):
                 image = pad_image_blur(image, dimensions)
             else:
                 background_color = ImageColor.getcolor(settings.get('backgroundColor') or "white", image.mode)
-                image = ImageOps.pad(image, dimensions, color=background_color, method=Image.Resampling.LANCZOS)
+                image = pad_image_color(image, dimensions, background_color)
 
         logger.info("=== Image Upload Plugin: Image generation complete ===")
         return image

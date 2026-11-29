@@ -4,6 +4,7 @@ from utils.pil_render import PluginCanvas, line_height
 import re
 from io import BytesIO
 import requests
+from utils.http_client import get_http_session
 import logging
 import html
 
@@ -112,7 +113,7 @@ class Rss(BasePlugin):
         return canvas.image
 
     def parse_rss_feed(self, url, timeout=10):
-        resp = requests.get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"})
+        resp = get_http_session().get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"})
         resp.raise_for_status()
         
         # Parse the feed content

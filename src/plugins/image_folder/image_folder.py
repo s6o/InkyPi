@@ -4,7 +4,7 @@ import logging
 import os
 import random
 
-from utils.image_utils import pad_image_blur
+from utils.image_utils import pad_image_blur, pad_image_color, fit_image
 
 logger = logging.getLogger(__name__)
 
@@ -73,11 +73,11 @@ class ImageFolder(BasePlugin):
                     img = pad_image_blur(img, dimensions)
                 else:
                     background_color = ImageColor.getcolor(settings.get('backgroundColor') or "white", img.mode)
-                    img = ImageOps.pad(img, dimensions, color=background_color, method=Image.Resampling.LANCZOS)
+                    img = pad_image_color(img, dimensions, background_color)
             else:
                 # No padding requested, scale to fit dimensions (crop to preserve aspect ratio)
                 logger.debug(f"Scaling to fit dimensions: {dimensions[0]}x{dimensions[1]}")
-                img = ImageOps.fit(img, dimensions, method=Image.LANCZOS)
+                img = fit_image(img, dimensions)
 
             return img
         except Exception as e:
