@@ -97,7 +97,7 @@
         let backgroundOption = "blur"
         if (loadPluginSettings) {
             document.getElementById('padImage').checked = pluginSettings.padImage == 'false';
-            document.getElementById('randomize').checked = pluginSettings.randomize;
+            document.getElementById('randomize').checked = pluginSettings.randomize === 'true';
             document.getElementById('backgroundColor').value = pluginSettings.backgroundColor;
 
             const existingFiles = pluginSettings['imageFiles[]'] || []

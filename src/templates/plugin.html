@@ -70,6 +70,13 @@
             const form = document.getElementById('settingsForm');
             const scheduleForm = document.getElementById('scheduleForm');
 
+            // Toggles that store 'true'/'false' in their value only update it when
+            // clicked; sync them with their checked state so prefilled toggles
+            // are submitted correctly.
+            form.querySelectorAll('input[type="checkbox"][onclick*="this.value"]').forEach(cb => {
+                cb.value = cb.checked ? 'true' : 'false';
+            });
+
             const formData = new FormData(form);
             let url = '{{ url_for("plugin.update_now") }}';
             let method = 'POST';

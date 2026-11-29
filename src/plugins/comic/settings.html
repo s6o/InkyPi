@@ -32,7 +32,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         if (loadPluginSettings) {
             document.getElementById('comic').value = pluginSettings.comic || 'xkcd';
-            document.getElementById('titleCaption').checked = pluginSettings.titleCaption || false;
+            document.getElementById('titleCaption').checked = pluginSettings.titleCaption === 'true';
             document.getElementById('fontSize').value = pluginSettings.fontSize || '14';
         }
     });

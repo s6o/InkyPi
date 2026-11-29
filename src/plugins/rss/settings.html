@@ -38,7 +38,7 @@
         let fontSize = "normal";
         if (loadPluginSettings) {
             document.getElementById('title').value = pluginSettings.title || '';
-            document.getElementById('includeImages').checked = pluginSettings.includeImages;
+            document.getElementById('includeImages').checked = pluginSettings.includeImages === 'true';
             document.getElementById('feedUrl').value = pluginSettings.feedUrl || '';
 
             fontSize = pluginSettings.fontSize;

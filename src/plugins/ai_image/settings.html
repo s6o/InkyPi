@@ -60,7 +60,7 @@
 
         if (loadPluginSettings) {
             document.getElementById('textPrompt').value = pluginSettings.textPrompt || '';
-            document.getElementById('randomizePrompt').checked = pluginSettings.randomizePrompt || false;
+            document.getElementById('randomizePrompt').checked = pluginSettings.randomizePrompt === 'true';
 
             imageModel = pluginSettings.imageModel;
             quality = pluginSettings.quality;
