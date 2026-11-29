@@ -16,6 +16,7 @@ sudo bash install/install.sh -W epd7in5_V2
 | InkyPi restart (warm) | ~3 min 30 s | **9 s** |
 | HTML-based plugins (11 of them) | crash: Chromium SIGILL on ARMv6 | render in 0.5–2.5 s |
 | Weather plugin render | crash | 3.6 s first, **0.43 s** afterwards |
+| Clock (Gradient face) render | 3.4 s + 3.4 s numpy import on first use | **0.44 s**, no numpy |
 | Full weather update, request → panel asleep | — | 11 s (≈3.5 s is the panel refresh) |
 | Memory available after boot | 230 MB | 305 MB |
 | InkyPi process RSS | — | 39 MB |
@@ -82,7 +83,7 @@ Do not move or delete the repo after installing.
 - Known limitation: the bundled fonts have no CJK glyphs.
 
 ### Startup and runtime
-- Lazy imports: `openai` (ai_text, ai_image), `numpy` (clock), `feedparser` (rss, comic),
+- Lazy imports: `openai` (ai_text, ai_image), `feedparser` (rss, comic),
   `icalendar`/`recurring_ical_events` (calendar).
 - `display_manager.py` imports only the configured display driver.
 - `inkypi.py`: static JS/CSS/fonts/icons cached by browsers for a day (`static/images` still
@@ -103,6 +104,15 @@ Do not move or delete the repo after installing.
   across all plugins), and the RSS (Include Images), Image Album / Image Upload (Random Order),
   AI Image (Randomize Prompt) and Comic (Title Caption) forms only prefill a toggle as on when the saved
   value is `'true'`. Plugins already used with Update Now may need that toggle set once more.
+
+### Clock plugin
+- The Gradient Clock face computed its conic gradient per pixel with numpy (`arctan2` over the whole
+  frame, twice): 3.4 s per render on the Zero plus 3.4 s to import numpy. It is now drawn as ~0.5° wedge
+  polygons that Pillow fills in C (0.44 s), and the hands use `math` instead of numpy, so the clock no
+  longer imports numpy at all. Output matches the old renderer (differences only on the 1 px seam
+  behind a hand, <0.1% of pixels).
+- Fixed a crash of the Gradient Clock on small displays (e.g. 250×122): hand caps got a negative radius.
+- Digital, Divided and Word faces were already fast (0.09–0.26 s).
 
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
@@ -137,13 +147,12 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (71 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
+  (75 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 
 - **OS boot** still takes ~2 min 20 s before InkyPi starts: NetworkManager triggers Raspberry Pi OS's
   netplan generator (a Python process, ~20 s per run on this CPU) twice.
-- **Clock plugin** is now the slowest render (6.5 s, numpy gradient); could be optimized.
 - **Waveshare driver** `ReadBusy()` busy-polls the panel without sleeping during a refresh (100% CPU
   for ~3.5 s); it is downloaded from Waveshare and not part of this repo.
 - Set the device **timezone** in InkyPi settings (unset defaults to America/New_York).

@@ -99,17 +99,13 @@ class Clock(BasePlugin):
         width, height = dimensions
         hour_angle, minute_angle = Clock.calculate_clock_angles(time)
 
-        # Draw the hour hand gradient
-        image_hour = Clock.draw_gradient_image(
+        # Hour hand -> minute hand gradient, then minute hand -> hour hand on top
+        final_image = Clock.draw_gradient_image(
             width, height, hour_angle, minute_angle, secondary_color, primary_color
         )
-        # Draw the minute hand gradient
-        image_minute = Clock.draw_gradient_image(
-            width, height, minute_angle, hour_angle, secondary_color, primary_color
+        Clock.draw_gradient_image(
+            width, height, minute_angle, hour_angle, secondary_color, primary_color, image=final_image
         )
-
-        # Combine the images using alpha blending
-        final_image = Image.alpha_composite(image_hour, image_minute)
 
         dim = min(width, height)
         minute_length = dim * 0.35
@@ -224,39 +220,43 @@ class Clock(BasePlugin):
         return f"{hour_str}:{minute_str}"
 
     @staticmethod
-    def draw_gradient_image(w, h, start_angle, end_angle, start_color, end_color):
+    def draw_gradient_image(w, h, start_angle, end_angle, start_color, end_color, image=None):
         """
-        Draw a gradient that starts at start_angle and ends at end_angle, using RGBA colors.
+        Draw a conic gradient that starts at start_angle and ends at end_angle, using RGBA colors.
         Angles are interpreted for a clock face (0 at 12 o'clock, increasing clockwise).
+
+        The gradient is drawn as thin wedges (polygons) from the center instead of
+        computing every pixel, which is much faster on low-end CPUs such as the
+        Pi Zero. Pixels outside the angle range stay transparent. If image is
+        given the wedges are drawn onto it.
         """
-        import numpy as np  # loaded lazily to speed up startup
-        x,y = np.ogrid[:h,:w]
-        cx,cy = h/2, w/2
+        if image is None:
+            image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
 
-        start_angle = -start_angle
-        end_angle = -end_angle
-
-        theta = (np.arctan2(x-cx,y-cy) - start_angle)  % (2*np.pi)
-
-        angle_range = ((end_angle-start_angle) % (2 * np.pi))
+        # A pixel at image angle phi (atan2 of dy, dx with y pointing down) has
+        # gradient position ((phi + start_angle) mod 2pi) / range.
+        angle_range = (start_angle - end_angle) % (2 * math.pi)
         if angle_range == 0:
-            angle_range = 2*np.pi  # Special case: full circle gradient
+            angle_range = 2 * math.pi  # Special case: full circle gradient
 
-        anglemask = theta <= angle_range
-        theta = theta / angle_range  # Normalize to [0, 1] within range
-
-        # Interpolate colors between start and end within the mask
-        gradient = np.zeros((h, w, 4), dtype=np.uint8)
         start_color = Clock.pad_color(start_color)
         end_color = Clock.pad_color(end_color)
-        for c in range(4):  # Iterate through RGBA channels
-            gradient[..., c] = (
-                start_color[c] * (1 - theta) + end_color[c] * (theta)
-            ).astype(np.uint8)
-        
-        # Fill with the specified solid color
-        gradient[~anglemask] = (0, 0, 0, 0)
-        return Image.fromarray(gradient, mode="RGBA")
+        cx, cy = w / 2, h / 2
+        radius = math.hypot(w, h)  # wedges reach beyond the image corners
+
+        # ~0.5 degree wedges: finer than the 256 color steps over a full turn
+        steps = max(1, math.ceil(math.degrees(angle_range) * 2))
+        phi0 = -start_angle
+        for k in range(steps):
+            a0 = phi0 + angle_range * k / steps
+            a1 = phi0 + angle_range * (k + 1) / steps
+            t = (k + 0.5) / steps
+            color = tuple(int(sc * (1 - t) + ec * t) for sc, ec in zip(start_color, end_color))
+            draw.polygon([(cx, cy),
+                          (cx + radius * math.cos(a0), cy + radius * math.sin(a0)),
+                          (cx + radius * math.cos(a1), cy + radius * math.sin(a1))], fill=color)
+        return image
 
     @staticmethod
     def pad_color(color):
@@ -265,7 +265,6 @@ class Clock(BasePlugin):
 
     @staticmethod
     def draw_clock_hand(image, length, angle, hand_color, hand_length=14, border_color=None, border_width = 0, hand_offset=0, round_corners=True, offset_width=4, hand_width=4):
-        import numpy as np  # loaded lazily to speed up startup
         draw = ImageDraw.Draw(image)
         # Get the image dimensions
         w, h = image.size
@@ -277,26 +276,27 @@ class Clock(BasePlugin):
 
         if hand_offset:
             offset_start = (x1, y1)
-            offset_end = (x1 + hand_offset * np.cos(-angle), y1 + hand_offset * np.sin(-angle))
+            offset_end = (x1 + hand_offset * math.cos(-angle), y1 + hand_offset * math.sin(-angle))
             draw.line([offset_start, offset_end], fill=border_color, width=offset_width, joint=None)
         
         # add hand_offset if set
-        x1 = x1 + hand_offset * np.cos(-angle)
-        y1 = y1 + hand_offset * np.sin(-angle)
+        x1 = x1 + hand_offset * math.cos(-angle)
+        y1 = y1 + hand_offset * math.sin(-angle)
 
         # determine end point of hand
-        x2 = x1 + length * np.cos(-angle)
-        y2 = y1 + length * np.sin(-angle)
+        x2 = x1 + length * math.cos(-angle)
+        y2 = y1 + length * math.sin(-angle)
 
         start = (x1,y1)
         end = (x2,y2)
 
         corners = Clock.calculate_rectangle_corners(start, end, hand_width)
-        if round_corners:
+        # round caps (skipped where the radius would be negative on tiny displays)
+        if round_corners and hand_width > 0.8:
             draw.circle(start, hand_width-0.6, fill=border_color)
             draw.circle(end, hand_width-0.8, fill=border_color)
         draw.polygon(corners, fill=hand_color, outline=border_color, width=border_width)
-        if round_corners:
+        if round_corners and hand_width > 2:
             draw.circle(start, hand_width-2, fill=hand_color)
             draw.circle(end, hand_width-2, fill=hand_color)
 

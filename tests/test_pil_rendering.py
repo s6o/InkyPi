@@ -1,5 +1,6 @@
 """Smoke tests for the Pillow based plugin rendering (no network, no Chromium)."""
 
+import math
 from datetime import datetime, timedelta
 
 import pytest
@@ -130,3 +131,28 @@ def test_chromium_plugins_hidden_on_armv6(monkeypatch, machine, hidden):
     ids = [p["id"] for p in Config.__new__(Config).read_plugins_list()]
     assert ("screenshot" not in ids) == hidden
     assert "weather" in ids and "calendar" in ids
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_clock_faces(size):
+    import json
+    import os
+    from plugins.clock.clock import Clock
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    clock = Clock(json.load(open(os.path.join(src, "plugins", "clock", "plugin-info.json"))))
+    for t in [datetime(2026, 11, 29, 10, 8, 30), datetime(2026, 11, 29, 12, 0, 0)]:
+        for draw in (clock.draw_conic_clock, clock.draw_digital_clock, clock.draw_divided_clock,
+                     clock.draw_word_clock):
+            assert_image(draw(size, t, (219, 50, 70), (0, 0, 0)), size)
+
+
+def test_conic_gradient_colors():
+    from plugins.clock.clock import Clock
+    # 12:00 -> full circle; gradient runs clockwise from 12 o'clock (start) back to it (end)
+    angle = math.radians(90)
+    img = Clock.draw_gradient_image(200, 200, angle, angle, (0, 0, 0), (255, 255, 255))
+    just_after_start = img.getpixel((105, 10))   # a bit clockwise from 12 o'clock
+    just_before_end = img.getpixel((95, 10))     # a bit counter-clockwise from 12 o'clock
+    halfway = img.getpixel((100, 190))           # 6 o'clock
+    assert just_after_start[0] < 30 and just_before_end[0] > 225
+    assert 100 < halfway[0] < 155 and halfway[3] == 255
