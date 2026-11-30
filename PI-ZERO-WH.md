@@ -152,6 +152,21 @@ Measured from the LAN against the Pi (HTML and every local asset of each page).
 - Compiled Jinja templates are cached on disk (`/var/tmp/inkypi-templates`, override with
   `INKYPI_TEMPLATE_CACHE`), so the first view of each page after a restart no longer recompiles it.
 
+### WiFi networks (Settings page)
+The Settings page has a **WiFi** section (`src/utils/wifi.py`, `src/blueprints/wifi.py`) for moving the
+frame to another network, e.g. when it is given away:
+- Lists saved networks (connected / in range with signal / not in range) and nearby networks.
+- **Save network** adds a network or updates a saved network's password; it does not switch.
+  WPA3-only networks get `sae`, everything else `wpa-psk`. Saved networks autoconnect, so the frame
+  joins one by itself when the current network is out of range.
+- **Connect** answers the request first, then switches after 2 s (the browser loses the page). If the
+  new network doesn't come up within 30 s, the previous one is reconnected and the page shows why.
+- **Forget** refuses the network in use.
+- Uses `nmcli` directly: the service runs as root, so no sudo or polkit rule is needed. Running the
+  service as a normal user would need a polkit rule, because Raspberry Pi OS only allows network changes
+  from active local sessions.
+- Like the rest of the web UI there is no login: anyone on the frame's network can change it.
+
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
@@ -185,7 +200,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (79 tests pass, including `tests/test_web.py`; run with `PYTHONPATH=src pytest tests`).
+  (94 tests pass, including `tests/test_web.py` and `tests/test_wifi.py`; run with `PYTHONPATH=src pytest tests`).
 
 ## Remaining ideas
 

@@ -1223,3 +1223,45 @@ html[data-theme="dark"] .settings-button.dark-mode-toggle::before {
 .sort-hint.visible {
     display: block;
 }
+
+/* WiFi section on the Settings page */
+.wifi-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 15px;
+}
+
+.wifi-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+}
+
+.wifi-name {
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.wifi-info {
+    flex: 1;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.wifi-add {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.wifi-note {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    margin: 4px 0 10px 0;
+}

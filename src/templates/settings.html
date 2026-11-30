@@ -280,7 +280,161 @@
         <div class="buttons-container">
             <button type="button" onclick="handleAction()" class="action-button">Save</button>
         </div>
+
+        <!-- WiFi: separate from the settings form, each action applies immediately -->
+        <div class="collapsible">
+            <button type="button" class="collapsible-header" onclick="toggleCollapsible(this); loadWifi(true)">
+                WiFi <span class="collapsible-icon">▼</span>
+            </button>
+            <div class="settings-container collapsible-content" id="wifi-section">
+                <p id="wifi-status" class="wifi-note">Loading…</p>
+                <div id="wifi-saved" class="wifi-list"></div>
+
+                <form id="wifi-add-form" class="wifi-add" onsubmit="addWifi(event)">
+                    <label class="form-label">Add a network</label>
+                    <div class="form-group">
+                        <input type="text" id="wifi-ssid" class="form-input" list="wifi-visible"
+                               placeholder="Network name" maxlength="32" autocomplete="off" required>
+                        <datalist id="wifi-visible"></datalist>
+                        <input type="password" id="wifi-password" class="form-input"
+                               placeholder="Password (empty for open networks)" autocomplete="new-password">
+                    </div>
+                    <div class="form-group nowrap">
+                        <label class="form-label" for="wifi-hidden">Hidden network</label>
+                        <input type="checkbox" id="wifi-hidden">
+                        <button type="submit" class="action-button compact">Save network</button>
+                        <button type="button" class="action-button compact" onclick="loadWifi(true, true)">Scan again</button>
+                    </div>
+                    <p class="wifi-note">Saving doesn't switch networks. The frame joins saved networks
+                        automatically when the current one is out of range, or use Connect.</p>
+                </form>
+            </div>
+        </div>
     </div>
+    <script>
+        const WIFI_URLS = {
+            networks: "{{ url_for('wifi.networks') }}",
+            add: "{{ url_for('wifi.add') }}",
+            forget: "{{ url_for('wifi.forget') }}",
+            connect: "{{ url_for('wifi.connect') }}",
+        };
+        let wifiLoaded = false;
+
+        async function wifiPost(url, body) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body),
+            });
+            const result = await response.json();
+            if (response.ok) {
+                showResponseModal('success', result.message);
+            } else {
+                showResponseModal('failure', `Error! ${result.error}`);
+            }
+            return response.ok;
+        }
+
+        function wifiButton(text, onClick, warn) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'action-button compact' + (warn ? ' warn' : '');
+            b.textContent = text;
+            b.onclick = onClick;
+            return b;
+        }
+
+        function renderWifi(data) {
+            const status = document.getElementById('wifi-status');
+            const list = document.getElementById('wifi-saved');
+            list.replaceChildren();
+            if (!data.available) {
+                status.textContent = 'WiFi management is not available on this device (NetworkManager not found).';
+                document.getElementById('wifi-add-form').style.display = 'none';
+                return;
+            }
+            const inRange = new Map(data.visible.map(n => [n.ssid, n]));
+            const active = data.saved.find(n => n.active);
+            status.textContent = active
+                ? `Connected to ${active.ssid}. The settings page is at http://${data.hostname}.local on whichever network the frame is on.`
+                : 'Not connected to WiFi.';
+            const last = data.switch || {};
+            if (last.state === 'failed') {
+                status.textContent += ` The last switch to ${last.ssid} failed (${last.error})` +
+                    (last.reverted_to ? `, so the frame went back to ${last.reverted_to}.` : '.');
+            }
+
+            for (const net of data.saved) {
+                const row = document.createElement('div');
+                row.className = 'wifi-row';
+                const name = document.createElement('span');
+                name.className = 'wifi-name';
+                name.textContent = net.ssid;
+                const info = document.createElement('span');
+                info.className = 'wifi-info';
+                const seen = inRange.get(net.ssid);
+                info.textContent = net.active ? 'connected'
+                    : !wifiScanned ? 'saved'
+                    : seen ? `in range · ${seen.signal}%` : 'not in range';
+                row.append(name, info);
+                if (!net.active) {
+                    row.append(
+                        wifiButton('Connect', () => connectWifi(net)),
+                        wifiButton('Forget', () => forgetWifi(net), true),
+                    );
+                }
+                list.append(row);
+            }
+
+            const datalist = document.getElementById('wifi-visible');
+            datalist.replaceChildren(...data.visible.map(n => {
+                const o = document.createElement('option');
+                o.value = n.ssid;
+                o.label = `${n.signal}% ${n.security || 'open'}`;
+                return o;
+            }));
+        }
+
+        let wifiScanned = false;
+        async function loadWifi(onOpen, force) {
+            if (onOpen && wifiLoaded && !force) return;
+            wifiLoaded = true;
+            const status = document.getElementById('wifi-status');
+            status.textContent = 'Scanning for networks… (this can take a few seconds)';
+            try {
+                const response = await fetch(`${WIFI_URLS.networks}?scan=1`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error);
+                wifiScanned = true;
+                renderWifi(data);
+            } catch (e) {
+                status.textContent = `Could not read WiFi networks: ${e.message}`;
+            }
+        }
+
+        async function addWifi(event) {
+            event.preventDefault();
+            const ok = await wifiPost(WIFI_URLS.add, {
+                ssid: document.getElementById('wifi-ssid').value,
+                password: document.getElementById('wifi-password').value,
+                hidden: document.getElementById('wifi-hidden').checked,
+            });
+            if (ok) {
+                event.target.reset();
+                loadWifi(false);
+            }
+        }
+
+        async function forgetWifi(net) {
+            if (!confirm(`Forget '${net.ssid}'? The frame will no longer join it.`)) return;
+            if (await wifiPost(WIFI_URLS.forget, {uuid: net.uuid})) loadWifi(false);
+        }
+
+        async function connectWifi(net) {
+            if (!confirm(`Switch the frame to '${net.ssid}'? This page will lose its connection.`)) return;
+            await wifiPost(WIFI_URLS.connect, {uuid: net.uuid});
+        }
+    </script>
     <!-- Success/Error Modal -->
     {% include 'response_modal.html' %}
 </body>
