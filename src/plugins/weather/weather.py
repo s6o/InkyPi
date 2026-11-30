@@ -1,5 +1,6 @@
 from plugins.base_plugin.base_plugin import BasePlugin
 from plugins.weather.weather_render import render_weather
+from plugins.weather import yr
 from PIL import Image
 import os
 import requests
@@ -63,6 +64,8 @@ OPEN_METEO_UNIT_PARAMS = {
 }
 
 class Weather(BasePlugin):
+    UNITS = UNITS
+
     def generate_settings_template(self):
         template_params = super().generate_settings_template()
         template_params['api_key'] = {
@@ -116,6 +119,14 @@ class Weather(BasePlugin):
                 weather_data = self.get_open_meteo_data(lat, long, units, forecast_days + 1)
                 aqi_data = self.get_open_meteo_air_quality(lat, long)
                 template_params = self.parse_open_meteo_data(weather_data, aqi_data, tz, units, time_format, lat)
+            elif weather_provider == "Yr":
+                weather_data = yr.fetch_yr_forecast(lat, long)
+                try:
+                    aqi_data = self.get_open_meteo_air_quality(lat, long)
+                except Exception as e:
+                    logger.warning(f"Air quality unavailable for Yr provider: {e}")
+                    aqi_data = {}
+                template_params = yr.parse_yr_data(self, weather_data, aqi_data, tz, units, time_format, lat, long)
             else:
                 raise RuntimeError(f"Unknown weather provider: {weather_provider}")
 
@@ -350,30 +361,32 @@ class Weather(BasePlugin):
             weather_icon = self.map_weather_code_to_icon(code, is_day=1)
             weather_icon_path = self.get_plugin_dir(f"icons/{weather_icon}.png")
 
-            target_date = local_date
-
-            try:
-                phase_age = moon.phase(target_date)
-                phase_name_north_hemi = get_moon_phase_name(phase_age)
-                LUNAR_CYCLE_DAYS = 29.530588853
-                phase_fraction = phase_age / LUNAR_CYCLE_DAYS
-                illum_pct = (1 - math.cos(2 * math.pi * phase_fraction)) / 2 * 100
-            except Exception as e:
-                logger.error(f"Error calculating moon phase for {target_date}: {e}")
-                illum_pct = 0
-                phase_name_north_hemi = "newmoon"
-            moon_icon_path = self.get_moon_phase_icon_path(phase_name_north_hemi, lat)
+            moon_pct, moon_icon_path = self.get_moon_phase(local_date, lat)
 
             forecast.append({
                 "day": day_label,
                 "high": int(temp_max[i]) if i < len(temp_max) else 0,
                 "low": int(temp_min[i]) if i < len(temp_min) else 0,
                 "icon": weather_icon_path,
-                "moon_phase_pct": f"{illum_pct:.0f}",
+                "moon_phase_pct": moon_pct,
                 "moon_phase_icon": moon_icon_path
             })
 
         return forecast
+
+    def get_moon_phase(self, target_date, lat):
+        """Return (illumination percent string, icon path) for a date, computed locally with astral."""
+        try:
+            phase_age = moon.phase(target_date)
+            phase_name_north_hemi = get_moon_phase_name(phase_age)
+            LUNAR_CYCLE_DAYS = 29.530588853
+            phase_fraction = phase_age / LUNAR_CYCLE_DAYS
+            illum_pct = (1 - math.cos(2 * math.pi * phase_fraction)) / 2 * 100
+        except Exception as e:
+            logger.error(f"Error calculating moon phase for {target_date}: {e}")
+            illum_pct = 0
+            phase_name_north_hemi = "newmoon"
+        return f"{illum_pct:.0f}", self.get_moon_phase_icon_path(phase_name_north_hemi, lat)
 
     def parse_hourly(self, hourly_forecast, tz, time_format, units, daily_forecast):
         hourly = []
@@ -651,7 +664,8 @@ class Weather(BasePlugin):
         })
 
         # Visibility
-        current_visibility = "N/A"
+        current_visibility = None
+        at_max_visibility = False
         visibility_hourly_times = hourly_data.get('time', [])
         visibility_values = hourly_data.get('visibility', [])
         if units == "imperial":
@@ -669,7 +683,7 @@ class Weather(BasePlugin):
             except ValueError:
                 logger.warning(f"Could not parse time string {time_str} for visibility.")
                 continue
-        visibility_str = f"{current_visibility:.1f}"
+        visibility_str = "N/A" if current_visibility is None else f"{current_visibility:.1f}"
         if at_max_visibility:
             visibility_str = u"\u2265" + visibility_str
         data_points.append({
@@ -679,27 +693,34 @@ class Weather(BasePlugin):
             "icon": self.get_plugin_dir('icons/visibility.png')
         })
 
-        # Air Quality
+        data_points.append(self.open_meteo_aqi_data_point(aqi_data, tz))
+
+        return data_points
+
+    def open_meteo_aqi_data_point(self, aqi_data, tz):
+        """Build the Air Quality data point from an Open-Meteo air-quality response."""
+        # Open-Meteo returns naive times in the location's time zone (timezone=auto).
+        offset = timedelta(seconds=aqi_data.get('utc_offset_seconds', 0))
+        current_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
         aqi_hourly_times = aqi_data.get('hourly', {}).get('time', [])
         aqi_values = aqi_data.get('hourly', {}).get('european_aqi', [])
         current_aqi = "N/A"
         for i, time_str in enumerate(aqi_hourly_times):
             try:
-                if datetime.fromisoformat(time_str).astimezone(tz).hour == current_time.hour:
-                    current_aqi = round(aqi_values[i], 1)
+                if (datetime.fromisoformat(time_str) - offset).replace(tzinfo=timezone.utc) == current_hour:
+                    if i < len(aqi_values) and aqi_values[i] is not None:
+                        current_aqi = round(aqi_values[i], 1)
                     break
             except ValueError:
                 logger.warning(f"Could not parse time string {time_str} for AQI.")
                 continue
         scale = ""
-        if current_aqi and current_aqi != "N/A":
-            scale = ["Good","Fair","Moderate","Poor","Very Poor","Ext Poor"][min(current_aqi//20,5)]
-        data_points.append({
+        if current_aqi != "N/A":
+            scale = ["Good","Fair","Moderate","Poor","Very Poor","Ext Poor"][min(int(current_aqi // 20), 5)]
+        return {
             "label": "Air Quality", "measurement": current_aqi,
             "unit": scale, "icon": self.get_plugin_dir('icons/aqi.png')
-        })
-
-        return data_points
+        }
 
     def get_wind_arrow(self, wind_deg: float) -> str:
         DIRECTIONS = [
