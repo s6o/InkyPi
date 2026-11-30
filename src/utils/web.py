@@ -18,6 +18,19 @@ class InkyPiFlask(Flask):
     """
     STATIC_MAX_AGE = 24 * 60 * 60
 
+    def inject_url_defaults(self, endpoint, values):
+        """Add the file's mtime to static URLs (``main.css?v=1764506901``).
+
+        Browsers cache static files for a day, so without a version in the URL
+        an updated stylesheet or script would only show up a day later.
+        """
+        super().inject_url_defaults(endpoint, values)
+        if endpoint == "static" and "v" not in values and self.static_folder:
+            try:
+                values["v"] = int(os.path.getmtime(os.path.join(self.static_folder, values["filename"])))
+            except (OSError, KeyError, TypeError):
+                pass
+
     def get_send_file_max_age(self, filename):
         # Flask may call this with the absolute file path, so look at the
         # requested static filename instead.

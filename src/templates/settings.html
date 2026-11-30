@@ -371,18 +371,21 @@
                 const name = document.createElement('span');
                 name.className = 'wifi-name';
                 name.textContent = net.ssid;
-                const info = document.createElement('span');
-                info.className = 'wifi-info';
-                const seen = inRange.get(net.ssid);
-                info.textContent = net.active ? 'connected'
-                    : !wifiScanned ? 'saved'
-                    : seen ? `in range · ${seen.signal}%` : 'not in range';
-                row.append(name, info);
+                row.append(name);
+                const inRangeNow = !wifiScanned || inRange.has(net.ssid);
+                if (net.active || !inRangeNow) {
+                    const state = document.createElement('span');
+                    state.className = 'wifi-state';
+                    state.textContent = net.active ? 'Connected' : 'Not in range';
+                    row.append(state);
+                }
                 if (!net.active) {
-                    row.append(
-                        wifiButton('Connect', () => connectWifi(net)),
-                        wifiButton('Forget', () => forgetWifi(net), true),
-                    );
+                    const actions = document.createElement('span');
+                    actions.className = 'wifi-actions';
+                    // a network out of range can't be joined, but can still be forgotten
+                    if (inRangeNow) actions.append(wifiButton('Connect', () => connectWifi(net)));
+                    actions.append(wifiButton('Forget', () => forgetWifi(net), true));
+                    row.append(actions);
                 }
                 list.append(row);
             }

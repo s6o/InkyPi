@@ -161,3 +161,15 @@ def test_template_bytecode_cache(tmp_path):
         from flask import render_template
         assert render_template("page.html", name="Pi") == "Hello Pi"
     assert any((tmp_path / "cache").iterdir())
+
+
+def test_static_urls_carry_file_mtime(static_app):
+    app, root = static_app
+    css = root / "static" / "styles" / "main.css"
+    os.utime(css, (1_700_000_000, 1_700_000_000))
+    with app.test_request_context():
+        from flask import url_for
+        assert url_for("static", filename="styles/main.css") == "/static/styles/main.css?v=1700000000"
+        # a missing file still gets a plain URL
+        assert url_for("static", filename="styles/missing.css") == "/static/styles/missing.css"
+    assert app.test_client().get("/static/styles/main.css?v=1700000000").status_code == 200

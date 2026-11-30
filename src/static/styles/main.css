@@ -1236,10 +1236,8 @@ html[data-theme="dark"] .settings-button.dark-mode-toggle::before {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 5px;
+    gap: 8px 24px;
+    padding: 4px 0;
 }
 
 .wifi-name {
@@ -1248,16 +1246,31 @@ html[data-theme="dark"] .settings-button.dark-mode-toggle::before {
     overflow-wrap: anywhere;
 }
 
-.wifi-info {
-    flex: 1;
+.wifi-name::before {
+    content: "•";
+    margin-right: 10px;
+    color: var(--text-secondary);
+}
+
+.wifi-state {
     font-size: 0.9rem;
     color: var(--text-secondary);
+}
+
+.wifi-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.wifi-actions .action-button {
+    flex: none;
 }
 
 .wifi-add {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    margin-top: 28px;
 }
 
 .wifi-note {
