@@ -1,6 +1,7 @@
 <div>
   <label class="form-label">Calendars:</label>
   <div id="calendarList"></div>
+  <small>Leave empty to show a wall calendar of the current month.</small>
   <button type="button" id="addCalendarBtn" class="form-input collapsible" onclick="addCalendarInput('', '#007BFF')">Add Calendar</button>
 </div>
 
@@ -57,7 +58,7 @@
 </div>
 
 <div class="form-group">
-    <div class="form-group nowrap" data-visible-modes="timeGridWeek,dayGridMonth,dayGrid">
+    <div class="form-group nowrap">
         <label for="weekStartDay" class="form-label">Week Start Day:</label>
         <select id="weekStartDay" name="weekStartDay" class="form-input">
             <option value="0">Sunday</option>
@@ -146,7 +147,6 @@
         urlInput.type = 'text';
         urlInput.name = 'calendarURLs[]';
         urlInput.placeholder = 'Calendar URL';
-        urlInput.required = true;
         urlInput.classList.add('form-input');
         urlInput.value = url;
 

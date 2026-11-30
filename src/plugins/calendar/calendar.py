@@ -21,20 +21,19 @@ class Calendar(BasePlugin):
         return template_params
 
     def generate_image(self, settings, device_config):
-        calendar_urls = settings.get('calendarURLs[]')
-        calendar_colors = settings.get('calendarColors[]')
+        urls = settings.get('calendarURLs[]') or []
+        colors = settings.get('calendarColors[]') or []
+        colors = list(colors) + ['#007BFF'] * (len(urls) - len(colors))
+        calendars = [(url.strip(), color) for url, color in zip(urls, colors) if url and url.strip()]
         view = settings.get("viewMode")
 
-        if not view:
+        # Without calendar URLs the plugin shows a plain wall calendar of the current month.
+        if not calendars:
+            view = "wallMonth"
+        elif not view:
             raise RuntimeError("View is required")
         elif view not in ["timeGridDay", "timeGridWeek", "dayGrid", "dayGridMonth", "listMonth"]:
             raise RuntimeError("Invalid view")
-
-        if not calendar_urls:
-            raise RuntimeError("At least one calendar URL is required")
-        for url in calendar_urls:
-            if not url.strip():
-                raise RuntimeError("Invalid calendar URL")
 
         dimensions = device_config.get_resolution()
         if device_config.get_config("orientation") == "vertical":
@@ -45,11 +44,14 @@ class Calendar(BasePlugin):
         tz = pytz.timezone(timezone)
 
         current_dt = datetime.now(tz)
-        start, end = self.get_view_range(view, current_dt, settings)
-        logger.debug(f"Fetching events for {start} --> [{current_dt}] --> {end}")
-        events = self.fetch_ics_events(calendar_urls, calendar_colors, tz, start, end)
-        if not events:
-            logger.warning("No events found for ics url")
+        events = []
+        if calendars:
+            start, end = self.get_view_range(view, current_dt, settings)
+            logger.debug(f"Fetching events for {start} --> [{current_dt}] --> {end}")
+            calendar_urls, calendar_colors = zip(*calendars)
+            events = self.fetch_ics_events(calendar_urls, calendar_colors, tz, start, end)
+            if not events:
+                logger.warning("No events found for ics url")
 
         if view == 'timeGridWeek' and settings.get("displayPreviousDays") != "true":
             view = 'timeGrid'

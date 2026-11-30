@@ -7,6 +7,7 @@ Supported views (same names as the FullCalendar views used before):
   timeGridWeek  - week containing today (displayPreviousDays) ...
   timeGrid      - ... or 7 days starting today
   listMonth     - agenda list from today to the end of the month
+  wallMonth     - event-free wall calendar of the current month (no calendar URLs)
 
 Day and month names are localized with Babel when it is installed; otherwise
 English names are used.
@@ -197,13 +198,70 @@ class CalendarRenderer:
 
     # ------------------------------------------------------------- render
     def render(self):
-        if self.view in ("dayGridMonth", "dayGrid"):
+        if self.view == "wallMonth":
+            self.render_wall_month()
+        elif self.view in ("dayGridMonth", "dayGrid"):
             self.render_day_grid()
         elif self.view in ("timeGridDay", "timeGridWeek", "timeGrid"):
             self.render_time_grid()
         else:
             self.render_list()
         return self.c.image
+
+    # ------------------------------------------------------------- wall month
+    def render_wall_month(self):
+        """Plain wall calendar: large day numbers, today inverted in a rounded square."""
+        c = self.c
+        first = self.today.replace(day=1)
+        next_month = (first + timedelta(days=32)).replace(day=1)
+        start = self.week_start(first)
+        n_weeks = ((next_month - start).days + 6) // 7
+
+        x0, y0, x1, y1 = c.box
+        if self.settings.get("displayTitle") == "true":
+            title_font = c.fit_font(self.locale.month_year(first), x1 - x0, (y1 - y0) * 0.11, "bold",
+                                    max_size=BASE_FONT * 2.5 * self.scale)
+            y0 = c.centered_text(y0, self.locale.month_year(first), title_font, 1.4)
+
+        week_days = [start + timedelta(days=i) for i in range(7)]
+        columns = [i for i, d in enumerate(week_days) if self.visible(d)]
+        col_w = (x1 - x0) / len(columns)
+        # Week rows with at least one shown day of this month (hidden weekends can empty a row).
+        weeks = [[start + timedelta(days=w * 7 + di) for di in columns] for w in range(n_weeks)]
+        weeks = [days for days in weeks if any(d.month == first.month for d in days)]
+        n_weeks = len(weeks)
+
+        def weight(d):
+            return "bold" if d.weekday() >= 5 else "normal"
+
+        # weekday names
+        header_h = (y1 - y0) / (n_weeks + 1) * 0.6
+        header_size = min(header_h * 0.55, col_w * 0.3) * self.scale
+        for ci, di in enumerate(columns):
+            d = week_days[di]
+            font = c.font(header_size, weight(d))
+            name = self.clip(self.locale.weekday_short(d), font, col_w - 4)
+            c.line(x0 + col_w * (ci + 0.5), y0, name, font, header_h / max(1, font.size), align="center")
+        y0 += header_h
+        c.draw.line((x0, y0, x1, y0), fill=self.color, width=1)
+
+        # day numbers
+        row_h = (y1 - y0) / n_weeks
+        side = min(col_w, row_h) * 0.85
+        num_size = min(side * 0.55 * self.scale, side * 0.75)  # stays inside the today square
+        for w, days in enumerate(weeks):
+            for ci, d in enumerate(days):
+                if d.month != first.month:
+                    continue
+                cx = x0 + col_w * (ci + 0.5)
+                cy = y0 + row_h * (w + 0.5)
+                fill = self.color
+                if d == self.today:
+                    half = side / 2
+                    c.draw.rounded_rectangle((cx - half, cy - half, cx + half, cy + half),
+                                             radius=side * 0.2, fill=self.color)
+                    fill = c.background
+                c.text((cx, cy), str(d.day), c.font(num_size, weight(d)), fill=fill, anchor="mm")
 
     # ------------------------------------------------------------- day grid
     def render_day_grid(self):
