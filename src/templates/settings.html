@@ -273,38 +273,39 @@
                         {% endif %}
                     </div>
                 </div>
+            <!-- WiFi: not part of the settings form (inputs have no name); each action applies immediately -->
+            <div class="collapsible">
+                <button type="button" class="collapsible-header" onclick="toggleCollapsible(this); loadWifi(true)">
+                    WiFi <span class="collapsible-icon">▼</span>
+                </button>
+                <div class="settings-container collapsible-content" id="wifi-section">
+                    <p id="wifi-status" class="wifi-note">Loading…</p>
+                    <div id="wifi-saved" class="wifi-list"></div>
+
+                    <div id="wifi-add-form" class="wifi-add">
+                        <label class="form-label">Add a network</label>
+                        <div class="form-group">
+                            <input type="text" id="wifi-ssid" class="form-input" list="wifi-visible"
+                                   placeholder="Network name" maxlength="32" autocomplete="off"
+                                   onkeydown="if (event.key === 'Enter') { event.preventDefault(); addWifi(); }">
+                            <datalist id="wifi-visible"></datalist>
+                            <input type="password" id="wifi-password" class="form-input"
+                                   placeholder="Password (empty for open networks)" autocomplete="new-password"
+                                   onkeydown="if (event.key === 'Enter') { event.preventDefault(); addWifi(); }">
+                        </div>
+                        <div class="form-group nowrap">
+                            <label class="form-label" for="wifi-hidden">Hidden network</label>
+                            <input type="checkbox" id="wifi-hidden">
+                            <button type="button" class="action-button compact" onclick="addWifi()">Save network</button>
+                            <button type="button" class="action-button compact" onclick="loadWifi(true, true)">Scan again</button>
+                        </div>
+                        <p class="wifi-note">Saving doesn't switch networks. The frame joins saved networks
+                            automatically when the current one is out of range, or use Connect.</p>
+                    </div>
+                </div>
+            </div>
             </div>
         </form>
-
-        <!-- WiFi: separate from the settings form, each action applies immediately -->
-        <div class="collapsible">
-            <button type="button" class="collapsible-header" onclick="toggleCollapsible(this); loadWifi(true)">
-                WiFi <span class="collapsible-icon">▼</span>
-            </button>
-            <div class="settings-container collapsible-content" id="wifi-section">
-                <p id="wifi-status" class="wifi-note">Loading…</p>
-                <div id="wifi-saved" class="wifi-list"></div>
-
-                <form id="wifi-add-form" class="wifi-add" onsubmit="addWifi(event)">
-                    <label class="form-label">Add a network</label>
-                    <div class="form-group">
-                        <input type="text" id="wifi-ssid" class="form-input" list="wifi-visible"
-                               placeholder="Network name" maxlength="32" autocomplete="off" required>
-                        <datalist id="wifi-visible"></datalist>
-                        <input type="password" id="wifi-password" class="form-input"
-                               placeholder="Password (empty for open networks)" autocomplete="new-password">
-                    </div>
-                    <div class="form-group nowrap">
-                        <label class="form-label" for="wifi-hidden">Hidden network</label>
-                        <input type="checkbox" id="wifi-hidden">
-                        <button type="submit" class="action-button compact">Save network</button>
-                        <button type="button" class="action-button compact" onclick="loadWifi(true, true)">Scan again</button>
-                    </div>
-                    <p class="wifi-note">Saving doesn't switch networks. The frame joins saved networks
-                        automatically when the current one is out of range, or use Connect.</p>
-                </form>
-            </div>
-        </div>
 
         <!-- Buttons -->
         <div class="buttons-container">
@@ -412,15 +413,22 @@
             }
         }
 
-        async function addWifi(event) {
-            event.preventDefault();
+        async function addWifi() {
+            const ssid = document.getElementById('wifi-ssid');
+            const password = document.getElementById('wifi-password');
+            const hidden = document.getElementById('wifi-hidden');
+            if (!ssid.value.trim()) {
+                ssid.focus();
+                return;
+            }
             const ok = await wifiPost(WIFI_URLS.add, {
-                ssid: document.getElementById('wifi-ssid').value,
-                password: document.getElementById('wifi-password').value,
-                hidden: document.getElementById('wifi-hidden').checked,
+                ssid: ssid.value,
+                password: password.value,
+                hidden: hidden.checked,
             });
             if (ok) {
-                event.target.reset();
+                ssid.value = password.value = '';
+                hidden.checked = false;
                 loadWifi(false);
             }
         }
