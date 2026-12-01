@@ -23,7 +23,9 @@
 #   * Enables the memory cgroup (cmdline.txt) so inkypi.service's
 #     MemoryHigh/MemoryMax limits take effect.
 #   * Sets the CPU governor to "performance" so renders run at full clock.
-#   * Caps the systemd journal size to reduce SD card writes.
+#   * Keeps the systemd journal on the SD card, so the logs from before an
+#     unexpected reboot can still be read (`journalctl -b -1`), and caps its
+#     size to limit SD card writes.
 #
 # To undo: re-enable the services with `systemctl enable --now <name>`,
 # restore /boot/firmware/config.txt and cmdline.txt from their .inkypi.bak, remove
@@ -189,16 +191,21 @@ systemctl enable --now inkypi-cpu-governor.service >/dev/null 2>&1
 echo "    governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
 
 # -----------------------------------------------------------------------------
-step "Limit journal size"
-mkdir -p /etc/systemd/journald.conf.d
+step "Persistent, size-capped journal"
+# Raspberry Pi OS keeps the journal in RAM only, so the logs that would explain
+# a crash or watchdog reset are lost on reboot. Keep it on disk, capped at 32M.
+mkdir -p /etc/systemd/journald.conf.d /var/log/journal
 cat > /etc/systemd/journald.conf.d/99-inkypi.conf <<EOF
-# Written by InkyPi tune_low_resource.sh - fewer SD card writes.
+# Written by InkyPi tune_low_resource.sh - persistent journal, few SD card writes.
 [Journal]
+Storage=persistent
 SystemMaxUse=32M
 RuntimeMaxUse=16M
 EOF
+systemd-tmpfiles --create --prefix /var/log/journal >/dev/null 2>&1 || true
 systemctl restart systemd-journald
-echo "    SystemMaxUse=32M RuntimeMaxUse=16M"
+journalctl --flush >/dev/null 2>&1 || true
+echo "    Storage=persistent SystemMaxUse=32M RuntimeMaxUse=16M"
 
 echo
 echo "Done. Reboot to apply the config.txt and boot target changes: sudo reboot"

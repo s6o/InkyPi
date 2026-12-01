@@ -193,7 +193,7 @@ sudo reboot
   (**run `sudo apt update && sudo apt upgrade` manually**)
 - cloud-init disabled after the first boot (`/etc/cloud/cloud-init.disabled`)
 - CPU governor `performance` (`inkypi-cpu-governor.service`)
-- journald limited to 32 MB
+- journald kept on disk (persistent across reboots) and limited to 32 MB
 - The script header documents how to undo each change.
 
 ### Docs and tests
