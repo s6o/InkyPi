@@ -235,13 +235,48 @@ echo_blue() {
 }
 
 
+# Chromium is only built for ARMv7+ and crashes on ARMv6 (Pi Zero / Zero W / 1),
+# so its packages are skipped there (the Screenshot plugin is hidden on ARMv6).
+CHROMIUM_PACKAGES="chromium-headless-shell chromium-common"
+
+is_armv6() {
+  [[ "$(uname -m)" == armv6* ]]
+}
+
+# Print the apt requirements, without Chromium on ARMv6.
+apt_requirements() {
+  if is_armv6; then
+    grep -vxF -e chromium-headless-shell "$APT_REQUIREMENTS_FILE"
+  else
+    cat "$APT_REQUIREMENTS_FILE"
+  fi
+}
+
+# Remove Chromium left over from earlier installs on ARMv6 (~220 MB). Only the
+# Chromium packages are purged; no autoremove of shared libraries.
+purge_unusable_chromium() {
+  is_armv6 || return 0
+  local installed=""
+  for pkg in $CHROMIUM_PACKAGES; do
+    dpkg -s "$pkg" > /dev/null 2>&1 && installed="$installed $pkg"
+  done
+  if [ -n "$installed" ]; then
+    echo "Removing Chromium, it cannot run on ARMv6:$installed"
+    sudo apt-get purge -y $installed > /dev/null
+  fi
+}
+
 install_debian_dependencies() {
   if [ -f "$APT_REQUIREMENTS_FILE" ]; then
     sudo apt-get update > /dev/null &
     show_loader "Fetch available system dependencies updates. " 
 
-    xargs -a "$APT_REQUIREMENTS_FILE" sudo apt-get install -y > /dev/null &
+    if is_armv6; then
+      echo_header "[•] ARMv6 CPU detected, skipping Chromium (Screenshot plugin unavailable)."
+    fi
+    apt_requirements | xargs sudo apt-get install -y > /dev/null &
     show_loader "Installing system dependencies. "
+    purge_unusable_chromium
   else
     echo "ERROR: System dependencies file $APT_REQUIREMENTS_FILE not found!"
     exit 1
