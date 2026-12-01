@@ -170,6 +170,11 @@ frame to another network, e.g. when it is given away:
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
+- Panel power (brownout resets): switching on the HAT's panel power (GPIO 18) was seen to hard-reset
+  the Pi Zero within a second, mostly at boot, even on a 5 V / 3 A supply. On ARMv6 boards the panel
+  power now stays on between refreshes (the panel still deep-sleeps), and the first power-up waits
+  until 180 s after boot instead of happening at InkyPi startup. Override with
+  `"waveshare_keep_panel_power": false` and `"waveshare_power_on_min_uptime": 0` in `device.json`.
 - `image_utils.py`: skip rotation at 0° and resizing when the size already matches;
   `save_png()` with `compress_level=1` used for the current and plugin images.
 

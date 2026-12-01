@@ -48,6 +48,12 @@ class RaspberryPi:
     MOSI_PIN = 10
     SCLK_PIN = 11
 
+    # When True, module_exit() leaves the HAT's panel power switch (PWR_PIN) on.
+    # Switching the panel on draws a current spike that can brown out a Pi Zero
+    # and reset it; keeping it on means the spike happens once instead of on
+    # every refresh. The panel itself still goes into deep sleep.
+    keep_panel_power = False
+
     def __init__(self):
         import spidev
         import gpiozero
@@ -154,8 +160,11 @@ class RaspberryPi:
 
         self.GPIO_RST_PIN.off()
         self.GPIO_DC_PIN.off()
-        self.GPIO_PWR_PIN.off()
-        logger.debug("close 5V, Module enters 0 power consumption ...")
+        if self.keep_panel_power:
+            logger.debug("keeping panel power on (keep_panel_power)")
+        else:
+            self.GPIO_PWR_PIN.off()
+            logger.debug("close 5V, Module enters 0 power consumption ...")
         
         if cleanup:
             self.GPIO_RST_PIN.close()
