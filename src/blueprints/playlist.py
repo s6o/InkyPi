@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import os
 import logging
 from utils.app_utils import resolve_path, handle_request_files, parse_form
+from refresh_task import PlaylistRefresh
 
 
 logger = logging.getLogger(__name__)
@@ -193,3 +194,84 @@ def format_relative_time(iso_date_string):
         return "yesterday at " + dt.strftime(time_format).lstrip("0")
     else:
         return dt.strftime(month_day_format).replace(" 0", " ")  # Removes leading zero in day
+
+
+def _active_playlist():
+    """Returns the playlist active right now, the same way the refresh loop picks it."""
+    device_config = current_app.config['DEVICE_CONFIG']
+    refresh_task = current_app.config['REFRESH_TASK']
+    playlist_manager = device_config.get_playlist_manager()
+    return playlist_manager.determine_active_playlist(refresh_task.get_current_datetime())
+
+
+def _plugin_title(device_config, plugin_instance, showing):
+    plugin_config = device_config.get_plugin(plugin_instance.plugin_id) or {}
+    display_name = plugin_config.get("display_name", plugin_instance.plugin_id)
+    title = plugin_instance.name
+    if display_name.lower() != plugin_instance.name.lower():
+        title = f"{display_name} · {plugin_instance.name}"
+    return f"▶ {title}" if showing else title
+
+
+@playlist_bp.route('/api/playlists/active', methods=['GET'])
+def get_active_playlist():
+    """Lists the plugins of the active playlist, for remote controls such as an iOS Shortcut."""
+    device_config = current_app.config['DEVICE_CONFIG']
+    playlist = _active_playlist()
+    if not playlist:
+        return jsonify({"error": "No playlist is active right now"}), 404
+
+    refresh_info = device_config.get_refresh_info()
+    plugins = []
+    for index, plugin_instance in enumerate(playlist.plugins):
+        showing = (refresh_info is not None
+                   and refresh_info.playlist == playlist.name
+                   and refresh_info.plugin_id == plugin_instance.plugin_id
+                   and refresh_info.plugin_instance == plugin_instance.name)
+        plugins.append({
+            "index": index,
+            "playlist": playlist.name,
+            "plugin_id": plugin_instance.plugin_id,
+            "name": plugin_instance.name,
+            "title": _plugin_title(device_config, plugin_instance, showing),
+            "showing": showing,
+        })
+
+    return jsonify({"playlist": playlist.name, "plugins": plugins})
+
+
+@playlist_bp.route('/api/playlists/active/jump', methods=['POST'])
+def jump_in_active_playlist():
+    """Shows one plugin of the active playlist now, and continues the cycle from it.
+
+    Body: {"index": 3} plus, optionally, "playlist", "plugin_id" and "name" as returned by
+    GET /api/playlists/active. When given, they must still match, so a stale list cannot show the wrong plugin.
+    Returns as soon as the update is queued; the display refreshes in the background.
+    """
+    refresh_task = current_app.config['REFRESH_TASK']
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
+
+    try:
+        index = int(data.get("index"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "'index' must be a number"}), 400
+
+    playlist = _active_playlist()
+    if not playlist:
+        return jsonify({"error": "No playlist is active right now"}), 404
+    if not 0 <= index < len(playlist.plugins):
+        return jsonify({"error": f"'index' must be between 0 and {len(playlist.plugins) - 1}"}), 400
+
+    plugin_instance = playlist.plugins[index]
+    expected = {"playlist": playlist.name, "plugin_id": plugin_instance.plugin_id, "name": plugin_instance.name}
+    for key, value in expected.items():
+        if key in data and data[key] != value:
+            return jsonify({"error": "The playlist changed, fetch the plugin list again"}), 409
+
+    if not refresh_task.request_update(PlaylistRefresh(playlist, plugin_instance, move_cycle=True)):
+        return jsonify({"error": "The refresh task is not running"}), 503
+
+    logger.info(f"Jump requested. | playlist: {playlist.name} | plugin_instance: {plugin_instance.name}")
+    return jsonify({"success": True, "message": f"Showing {plugin_instance.name}"}), 202

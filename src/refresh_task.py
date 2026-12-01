@@ -75,8 +75,10 @@ class RefreshTask:
                 with self.condition:
                     sleep_time = self.device_config.get_config("plugin_cycle_interval_seconds", default=60*60)
 
-                    # Wait for sleep_time or until notified
-                    self.condition.wait(timeout=sleep_time)
+                    # Wait for sleep_time or until notified. A request queued while the previous
+                    # refresh was still running has already been notified, so don't wait for it.
+                    if not self.manual_update_request:
+                        self.condition.wait(timeout=sleep_time)
                     self.refresh_result = {}
                     self.refresh_event.clear()
 
@@ -86,7 +88,7 @@ class RefreshTask:
 
                     playlist_manager = self.device_config.get_playlist_manager()
                     latest_refresh = self.device_config.get_refresh_info()
-                    current_dt = self._get_current_datetime()
+                    current_dt = self.get_current_datetime()
 
                     refresh_action = None
                     if self.manual_update_request:
@@ -149,13 +151,31 @@ class RefreshTask:
         else:
             logger.warning("Background refresh task is not running, unable to do a manual update")
 
+    def request_update(self, refresh_action):
+        """Queues a manual update without waiting for it to finish.
+
+        Returns False when the refresh task is not running. Errors are logged, since nobody waits for them.
+        """
+        if not self.running:
+            logger.warning("Background refresh task is not running, unable to queue an update")
+            return False
+
+        def run():
+            try:
+                self.manual_update(refresh_action)
+            except Exception:
+                logger.exception("Queued update failed")
+
+        threading.Thread(target=run, name="queued-update", daemon=True).start()
+        return True
+
     def signal_config_change(self):
         """Notify the background thread that config has changed (e.g., interval updated)."""
         if self.running:
             with self.condition:
                 self.condition.notify_all()
 
-    def _get_current_datetime(self):
+    def get_current_datetime(self):
         """Retrieves the current datetime based on the device's configured timezone."""
         tz_str = self.device_config.get_config("timezone", default="UTC")
         return datetime.now(pytz.timezone(tz_str))
@@ -249,10 +269,12 @@ class PlaylistRefresh(RefreshAction):
         plugin_instance: The plugin instance to refresh.
     """
 
-    def __init__(self, playlist, plugin_instance, force=False):
+    def __init__(self, playlist, plugin_instance, force=False, move_cycle=False):
         self.playlist = playlist
         self.plugin_instance = plugin_instance
         self.force = force
+        # When set, the playlist cycle continues from this plugin instance afterwards.
+        self.move_cycle = move_cycle
 
     def get_refresh_info(self):
         """Return refresh metadata as a dictionary."""
@@ -269,6 +291,9 @@ class PlaylistRefresh(RefreshAction):
 
     def execute(self, plugin, device_config, current_dt: datetime):
         """Performs a refresh for the specified plugin instance within its playlist context."""
+        if self.move_cycle and self.plugin_instance in self.playlist.plugins:
+            self.playlist.current_plugin_index = self.playlist.plugins.index(self.plugin_instance)
+
         # Determine the file path for the plugin's image
         plugin_image_path = os.path.join(device_config.plugin_image_dir, self.plugin_instance.get_image_path())
 
