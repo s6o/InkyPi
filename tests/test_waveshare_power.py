@@ -1,4 +1,4 @@
-"""Panel power handling that keeps a Pi Zero from browning out when the e-paper panel powers up."""
+"""Keeping the e-paper panel powered so a Pi Zero does not brown out at every refresh."""
 
 import sys
 import types
@@ -44,53 +44,33 @@ class FakeConfig:
 
 
 @pytest.fixture
-def fake_driver(monkeypatch):
+def implementation(monkeypatch):
     implementation = FakeImplementation()
     module = types.ModuleType("display.waveshare_epd.fake_epd")
     module.EPD = FakeEPD
     module.epdconfig = types.SimpleNamespace(implementation=implementation)
     monkeypatch.setitem(sys.modules, "display.waveshare_epd.fake_epd", module)
-    sleeps = []
-    monkeypatch.setattr(wd.time, "sleep", sleeps.append)
-    return implementation, sleeps
+    return implementation
 
 
-def make_display(monkeypatch, armv6, uptime, **config):
+def make_display(monkeypatch, armv6, **config):
     monkeypatch.setattr(wd, "_is_low_power_board", lambda: armv6)
-    monkeypatch.setattr(wd, "_uptime_seconds", lambda: uptime)
     return wd.WaveshareDisplay(FakeConfig(**config))
 
 
-def test_pi_zero_defers_power_up_and_keeps_panel_powered(monkeypatch, fake_driver):
-    implementation, sleeps = fake_driver
-    display = make_display(monkeypatch, armv6=True, uptime=60)
-    assert display.epd_display.calls == []          # not powered up at startup
+def test_pi_zero_keeps_panel_powered(monkeypatch, implementation):
+    display = make_display(monkeypatch, armv6=True)
     assert implementation.keep_panel_power is True
-
+    assert display.epd_display.calls == ["init"]        # powered up at startup, as before
     display.display_image(Image.new("1", (800, 480)))
-    assert sleeps == [120]                          # waited until 180 s after boot
-    assert display.epd_display.calls == ["init", "display", "sleep"]
+    assert display.epd_display.calls == ["init", "init", "display", "sleep"]
 
 
-def test_no_wait_once_boot_has_settled(monkeypatch, fake_driver):
-    _, sleeps = fake_driver
-    display = make_display(monkeypatch, armv6=True, uptime=600)
-    display.display_image(Image.new("1", (800, 480)))
-    assert sleeps == []
-
-
-def test_other_boards_keep_upstream_behaviour(monkeypatch, fake_driver):
-    implementation, sleeps = fake_driver
-    display = make_display(monkeypatch, armv6=False, uptime=10)
-    assert display.epd_display.calls == ["init"]    # powered up at startup as before
+def test_other_boards_keep_upstream_behaviour(monkeypatch, implementation):
+    make_display(monkeypatch, armv6=False)
     assert implementation.keep_panel_power is False
-    display.display_image(Image.new("1", (800, 480)))
-    assert sleeps == []
 
 
-def test_settings_override_defaults(monkeypatch, fake_driver):
-    implementation, sleeps = fake_driver
-    display = make_display(monkeypatch, armv6=True, uptime=10,
-                           waveshare_keep_panel_power=False, waveshare_power_on_min_uptime=0)
-    assert display.epd_display.calls == ["init"]
+def test_setting_overrides_default(monkeypatch, implementation):
+    make_display(monkeypatch, armv6=True, waveshare_keep_panel_power=False)
     assert implementation.keep_panel_power is False

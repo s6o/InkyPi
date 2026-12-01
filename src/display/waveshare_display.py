@@ -3,7 +3,6 @@ import importlib
 import logging
 import platform
 import sys
-import time
 
 from display.abstract_display import AbstractDisplay
 from PIL import Image
@@ -12,23 +11,10 @@ from plugins.plugin_registry import get_plugin_instance
 
 logger = logging.getLogger(__name__)
 
-# How long after boot the first panel power-up waits on low-power boards. Boot is
-# when the Pi Zero is busiest (CPU, SD card, Wi-Fi joining), and powering the
-# panel on then was seen to reset the board.
-LOW_POWER_BOARD_POWER_ON_MIN_UPTIME = 180
-
 
 def _is_low_power_board():
     """Raspberry Pi Zero / Zero W / 1 (ARMv6), whose power rails are easily browned out."""
     return platform.machine().lower().startswith("armv6")
-
-
-def _uptime_seconds():
-    try:
-        with open("/proc/uptime") as f:
-            return float(f.read().split()[0])
-    except (OSError, ValueError, IndexError):
-        return None
 
 
 def split_image_for_bi_color_epd(image):
@@ -101,12 +87,7 @@ class WaveshareDisplay(AbstractDisplay):
                 raise AttributeError("No Init/init method found")
 
             self._configure_panel_power(epd_module)
-            if self.power_on_min_uptime:
-                # Not powered up here: display_image() powers it up when there is
-                # something to show, once boot has settled.
-                logger.info("Deferring e-paper power-up until the first image is displayed.")
-            else:
-                self.epd_display_init()
+            self.epd_display_init()
 
             display_args_spec = inspect.getfullargspec(self.epd_display.display)
         except ModuleNotFoundError:
@@ -127,31 +108,17 @@ class WaveshareDisplay(AbstractDisplay):
 
 
     def _configure_panel_power(self, epd_module):
-        """Apply the panel power settings (defaults favour Pi Zero stability on ARMv6 boards).
+        """Leave the HAT's panel power on between refreshes when waveshare_keep_panel_power is set.
 
-        waveshare_keep_panel_power: leave the HAT's panel power on between refreshes.
-        waveshare_power_on_min_uptime: seconds after boot before the panel is first powered up.
+        It defaults to on for ARMv6 boards (Pi Zero), where switching the panel power on was seen
+        to reset the board, so it now happens once per start instead of at every refresh.
         """
-        low_power_board = _is_low_power_board()
-        keep_power = bool(self.device_config.get_config("waveshare_keep_panel_power", default=low_power_board))
-        self.power_on_min_uptime = int(self.device_config.get_config(
-            "waveshare_power_on_min_uptime",
-            default=LOW_POWER_BOARD_POWER_ON_MIN_UPTIME if low_power_board else 0))
+        keep_power = bool(self.device_config.get_config("waveshare_keep_panel_power", default=_is_low_power_board()))
 
         implementation = getattr(getattr(epd_module, "epdconfig", None), "implementation", None)
         if keep_power and implementation is not None and hasattr(type(implementation), "keep_panel_power"):
             implementation.keep_panel_power = True
-        logger.info(f"Panel power | keep_on: {keep_power} | power_on_min_uptime: {self.power_on_min_uptime}s")
-
-    def _wait_for_boot_to_settle(self):
-        """Delays the panel power-up while the board is still within power_on_min_uptime of boot."""
-        if not self.power_on_min_uptime:
-            return
-        uptime = _uptime_seconds()
-        if uptime is not None and uptime < self.power_on_min_uptime:
-            wait = self.power_on_min_uptime - uptime
-            logger.info(f"Delaying e-paper power-up {wait:.0f}s until boot has settled. | uptime: {uptime:.0f}s")
-            time.sleep(wait)
+        logger.info(f"Panel power | keep_on: {keep_power}")
 
     def display_image(self, image, image_settings=[]):
         
@@ -174,7 +141,6 @@ class WaveshareDisplay(AbstractDisplay):
             raise ValueError(f"No image provided.")
 
         # Assume device was in sleep mode.
-        self._wait_for_boot_to_settle()
         self.epd_display_init()
 
         # Optionally clear residual pixels before updating the image. A full
