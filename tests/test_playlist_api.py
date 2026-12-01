@@ -66,6 +66,15 @@ def test_lists_active_playlist_with_current_plugin_marked(api):
     assert [p["title"] for p in data["plugins"]] == ["Weather · Tallinn", "▶ Clock", "Weather · Tartu"]
     assert [p["index"] for p in data["plugins"]] == [0, 1, 2]
     assert data["plugins"][1]["showing"] is True
+    assert data["titles"] == ["Weather · Tallinn", "▶ Clock", "Weather · Tartu"]
+
+
+@pytest.mark.parametrize("title,name", [("Weather · Tartu", "Tartu"), ("▶ Clock", "Clock"), ("▶Clock", "Clock")])
+def test_jump_by_chosen_title(api, title, name):
+    client, _, refresh_task = api
+    resp = client.post("/api/playlists/active/jump", json={"title": title})
+    assert resp.status_code == 202
+    assert refresh_task.request_update.call_args.args[0].plugin_instance.name == name
 
 
 def test_picks_the_narrower_playlist_when_it_is_active(api):
@@ -93,6 +102,8 @@ def test_jump_queues_playlist_refresh_that_moves_cycle(api):
     ({"index": "x"}, 400),
     ({"index": 1, "name": "Tartu"}, 409),
     ({"index": 1, "playlist": "Night"}, 409),
+    ({"title": "Weather · Pärnu"}, 409),
+    ({}, 400),
 ])
 def test_jump_rejects_bad_or_stale_requests(api, body, status):
     client, _, refresh_task = api
