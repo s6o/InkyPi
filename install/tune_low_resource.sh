@@ -26,16 +26,11 @@
 #   * Keeps the systemd journal on the SD card, so the logs from before an
 #     unexpected reboot can still be read (`journalctl -b -1`), and caps its
 #     size to limit SD card writes.
-#   * Lengthens the systemd hardware watchdog from 1 to 5 minutes. On a single
-#     core board the back-to-back daemon-reloads NetworkManager triggers at
-#     boot can stall systemd for over a minute, and the 1 minute watchdog then
-#     resets the board mid-boot, sometimes several times in a row.
 #
 # To undo: re-enable the services with `systemctl enable --now <name>`,
 # restore /boot/firmware/config.txt and cmdline.txt from their .inkypi.bak, remove
 # /etc/NetworkManager/conf.d/99-inkypi-wifi-powersave.conf,
-# /etc/systemd/journald.conf.d/99-inkypi.conf,
-# /etc/systemd/system.conf.d/99-inkypi-watchdog.conf, /etc/cloud/cloud-init.disabled
+# /etc/systemd/journald.conf.d/99-inkypi.conf, /etc/cloud/cloud-init.disabled
 # and the inkypi-cpu-governor
 # service, and run `systemctl set-default graphical.target`.
 # =============================================================================
@@ -194,20 +189,6 @@ EOF
 systemctl daemon-reload
 systemctl enable --now inkypi-cpu-governor.service >/dev/null 2>&1
 echo "    governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
-
-# -----------------------------------------------------------------------------
-step "Hardware watchdog timeout"
-# Raspberry Pi OS sets RuntimeWatchdogSec=1m (40-rpi-enable-watchdog.conf). A real
-# hang still resets the board, just after 5 minutes instead of 1.
-mkdir -p /etc/systemd/system.conf.d
-cat > /etc/systemd/system.conf.d/99-inkypi-watchdog.conf <<EOF
-# Written by InkyPi tune_low_resource.sh - tolerate slow boot-time reloads.
-[Manager]
-RuntimeWatchdogSec=5min
-RebootWatchdogSec=10min
-EOF
-systemctl daemon-reexec
-echo "    RuntimeWatchdogSec=$(systemctl show -p RuntimeWatchdogUSec --value)"
 
 # -----------------------------------------------------------------------------
 step "Persistent, size-capped journal"
