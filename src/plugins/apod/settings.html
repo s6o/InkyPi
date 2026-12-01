@@ -12,10 +12,58 @@
     </div>
 </div>
 
+<div class="form-group">
+    <label class="form-label">Display: </label>
+
+    <div class="form-group">
+        <input type="checkbox" id="showCaption" name="showCaption" value="false"
+            onclick="this.value = this.checked ? 'true' : 'false';">
+        <span>Show caption</span>
+    </div>
+
+    <div class="form-group">
+        <input type="checkbox" id="showDate" name="showDate" value="false"
+            onclick="this.value = this.checked ? 'true' : 'false'; toggleDateFormat(this)">
+        <span>Show date</span>
+    </div>
+</div>
+
+<div class="form-group nowrap" id="dateFormatGroup">
+    <label for="dateFormat" class="form-label">Date format:</label>
+    <select id="dateFormat" name="dateFormat" class="form-input">
+        <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+        <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+        <option value="DD.MM.YYYY">DD.MM.YYYY</option>
+    </select>
+</div>
+
+<div class="form-group nowrap">
+    <label for="fontSize" class="form-label">Font Size:</label>
+    <select id="fontSize" name="fontSize" class="form-input">
+        <option value="x-small">Extra Small</option>
+        <option value="smaller">Smaller</option>
+        <option value="small">Small</option>
+        <option value="normal">Normal</option>
+        <option value="large">Large</option>
+        <option value="larger">Larger</option>
+        <option value="x-large">Extra Larger</option>
+    </select>
+</div>
+
 <script>
     function toggleDateField(toggle) {
         const $date = document.getElementById('customDate');
         $date.disabled = toggle.checked;
+    }
+
+    function toggleDateFormat(toggle) {
+        document.getElementById('dateFormatGroup').style.display = toggle.checked ? '' : 'none';
+    }
+
+    function setCheckbox(id, value) {
+        const $box = document.getElementById(id);
+        $box.checked = value === 'true';
+        $box.value = $box.checked ? 'true' : 'false';
     }
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -29,10 +77,17 @@
             $toggle.value = pluginSettings.randomizeApod;
             $date.value = pluginSettings.customDate || today;
             $date.disabled = $toggle.checked;
+            setCheckbox('showCaption', pluginSettings.showCaption);
+            setCheckbox('showDate', pluginSettings.showDate);
+            document.getElementById('dateFormat').value = pluginSettings.dateFormat || 'YYYY-MM-DD';
+            document.getElementById('fontSize').value = pluginSettings.fontSize || 'normal';
         } else {
             $toggle.checked = false;
             $toggle.value = "false";
             $date.value = today;
+            document.getElementById('dateFormat').value = 'YYYY-MM-DD';
+            document.getElementById('fontSize').value = 'normal';
         }
+        toggleDateFormat(document.getElementById('showDate'));
     });
 </script>

@@ -5,14 +5,73 @@ and displays it on the InkyPi device. It supports optional manual date selection
 """
 
 from plugins.base_plugin.base_plugin import BasePlugin
-from PIL import Image
-from io import BytesIO
+from plugins.calendar.constants import FONT_SIZES
+from PIL import ImageDraw
 from utils.http_client import get_http_session
+from utils.pil_render import get_font, line_height, wrap_text
+import html
 import logging
 from random import randint
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
+
+DATE_FORMATS = {
+    "YYYY-MM-DD": "%Y-%m-%d",
+    "MM/DD/YYYY": "%m/%d/%Y",
+    "DD.MM.YYYY": "%d.%m.%Y",
+}
+DEFAULT_DATE_FORMAT = "YYYY-MM-DD"
+
+
+def format_apod_date(date_str, fmt_key):
+    """Reformat an APOD 'YYYY-MM-DD' date using one of DATE_FORMATS."""
+    fmt = DATE_FORMATS.get(fmt_key, DATE_FORMATS[DEFAULT_DATE_FORMAT])
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d").strftime(fmt)
+    except (TypeError, ValueError):
+        return date_str or ""
+
+
+def overlay_text_color(image, box):
+    """White text when most of the area behind it is dark, black otherwise."""
+    gray = image.crop(box).convert("L")
+    histogram = gray.histogram()
+    dark = sum(histogram[:128])
+    return (255, 255, 255) if dark > sum(histogram) / 2 else (0, 0, 0)
+
+
+def draw_caption(image, title, date_text, font_scale=1):
+    """Draw the title (above) and/or the date in the top left corner of the image."""
+    if not title and not date_text:
+        return image
+    image = image.convert("RGB")
+    draw = ImageDraw.Draw(image)
+    width, height = image.size
+    base = min(width, height) * 0.05 * font_scale
+    margin = max(4, round(min(width, height) * 0.025))
+    max_width = width - 2 * margin
+
+    lines = []  # (text, font, line height)
+    if title:
+        title_font = get_font(size=base, weight="bold")
+        for line in wrap_text(draw, title, title_font, max_width, max_lines=2):
+            lines.append((line, title_font, line_height(title_font, 1.2)))
+    if date_text:
+        date_font = get_font(size=base * 0.8)
+        lines.append((date_text, date_font, line_height(date_font, 1.2)))
+
+    text_w = max(draw.textlength(text, font=font) for text, font, _ in lines)
+    text_h = sum(h for _, _, h in lines)
+    box = (margin, margin, min(width, margin + int(text_w) + 1), min(height, margin + text_h))
+    fill = overlay_text_color(image, box)
+
+    y = margin
+    for text, font, h in lines:
+        draw.text((margin, y), text, font=font, fill=fill)
+        y += h
+    return image
+
 
 class Apod(BasePlugin):
     def generate_settings_template(self):
@@ -77,6 +136,17 @@ class Apod(BasePlugin):
         if not image:
             logger.error("Failed to load APOD image")
             raise RuntimeError("Failed to load APOD image.")
+
+        title = html.unescape(data.get("title") or "").strip() if settings.get("showCaption") == "true" else ""
+        date_text = ""
+        if settings.get("showDate") == "true":
+            date_str = data.get("date")
+            if not date_str and apod_date:
+                date_str = datetime.strptime(apod_date, "%y%m%d").strftime("%Y-%m-%d")
+            date_text = format_apod_date(date_str, settings.get("dateFormat", DEFAULT_DATE_FORMAT))
+        if title or date_text:
+            font_scale = FONT_SIZES.get(settings.get("fontSize", "normal"), 1)
+            image = draw_caption(image, title, date_text, font_scale)
 
         logger.info("=== APOD Plugin: Image generation complete ===")
         return image
