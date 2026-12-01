@@ -10,6 +10,7 @@ import math
 
 from PIL import Image, ImageChops, ImageDraw
 
+from plugins.weather.i18n import normalize_language, translate
 from utils.pil_render import PluginCanvas, line_height, paste_icon
 
 TEMP_LINE = (241, 122, 36)
@@ -90,8 +91,12 @@ class WeatherRenderer:
         self.params = params
         self.settings = settings
         self.units = params.get("units", "metric")
+        self.language = normalize_language(params.get("language") or settings.get("language"))
         self.canvas = PluginCanvas(dimensions, settings)
         self.portrait = self.canvas.width < self.canvas.height
+
+    def t(self, text):
+        return translate(text, self.language)
 
     # ------------------------------------------------------------------ layout
     def render(self):
@@ -112,7 +117,7 @@ class WeatherRenderer:
 
         if _is_true(self.settings, "displayRefreshTime"):
             font = c.font(min(c.vh(2), c.vw(2)), "bold")
-            c.line(c.box[2], c.box[1] - c.vh(1), f"Last refresh: {self.params.get('last_refresh_time', '')}",
+            c.line(c.box[2], c.box[1] - c.vh(1), f"{self.t('Last refresh')}: {self.params.get('last_refresh_time', '')}",
                    font, 1.2, align="right")
 
         y = c.box[1]
@@ -176,7 +181,7 @@ class WeatherRenderer:
         unit = p.get("temperature_unit", "")
         forecast = p.get("forecast") or [{}]
         deg = _deg(self.units)
-        feels = f"Feels Like {p.get('feels_like', '')}{deg}"
+        feels = f"{self.t('Feels Like')} {p.get('feels_like', '')}{deg}"
         minmax = f"{forecast[0].get('high', '')}{deg} / {forecast[0].get('low', '')}{deg}"
 
         temp_h = line_height(temp_font, 1.0)
@@ -233,7 +238,7 @@ class WeatherRenderer:
         value_h = line_height(value_font, 1.05)
         ty = y + (h - label_h - value_h) / 2
         cx = dx + dw / 2
-        c.line(cx, ty, str(dp.get("label", "")), label_font, 1.1, align="center")
+        c.line(cx, ty, self.t(str(dp.get("label", ""))), label_font, 1.1, align="center")
         ty += label_h
 
         value = str(dp.get("measurement", ""))

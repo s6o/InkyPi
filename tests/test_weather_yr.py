@@ -165,3 +165,49 @@ def test_fetch_honours_expires_and_last_modified(monkeypatch):
     yr._cache.clear()
     with pytest.raises(RuntimeError):
         yr.fetch_yr_forecast(1.0, 2.0)
+
+
+# ------------------------------------------------------------------ language
+def test_estonian_dates(plugin):
+    from plugins.weather.i18n import WeatherLocale
+    lat, long, tz_name = OSLO
+    data = yr.parse_yr_data(plugin, load("yr_oslo.json"), {}, pytz.timezone(tz_name), "metric", "24h",
+                            lat, long, now=NOW, locale=WeatherLocale("et"))
+    assert data["current_date"] == "Esmaspäev, 30. november"
+    assert [d["day"] for d in data["forecast"]][:3] == ["E", "T", "K"]
+    # labels stay English keys; translation happens when drawing
+    assert "Wind" in [p["label"] for p in data["data_points"]]
+
+
+def test_unknown_or_missing_language_falls_back_to_english(plugin):
+    from plugins.weather.i18n import WeatherLocale, translate
+    assert WeatherLocale(None).language == "en"
+    assert WeatherLocale("xx").language == "en"
+    assert WeatherLocale("xx").header_date(NOW) == "Monday, November 30"
+    assert translate("Wind", "en") == "Wind"
+    assert translate("Wind", "et") == "Tuul"
+    assert translate("Something new", "et") == "Something new"
+
+
+def test_estonian_render_uses_translated_labels(plugin, monkeypatch):
+    from plugins.weather import weather_render
+    lat, long, tz_name = OSLO
+    from plugins.weather.i18n import WeatherLocale
+    data = yr.parse_yr_data(plugin, load("yr_oslo.json"), {}, pytz.timezone(tz_name), "metric", "24h",
+                            lat, long, now=NOW, locale=WeatherLocale("et"))
+    data.update(title="Oslo", last_refresh_time="2026-11-30 14:05", language="et")
+    drawn = []
+    original = weather_render.PluginCanvas.line
+
+    def spy(self, x, y, text, *args, **kwargs):
+        drawn.append(text)
+        return original(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(weather_render.PluginCanvas, "line", spy)
+    settings = {"displayMetrics": "true", "displayForecast": "true", "forecastDays": "7",
+                "displayRefreshTime": "true", "language": "et"}
+    img = render_weather((800, 480), data, settings)
+    assert img.size == (800, 480)
+    assert "Tuul" in drawn and "Päikesetõus" in drawn and "Wind" not in drawn
+    assert any(t.startswith("Tajutav ") for t in drawn)
+    assert any(t.startswith("Uuendatud: ") for t in drawn)

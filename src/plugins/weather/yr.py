@@ -14,6 +14,7 @@ from email.utils import parsedate_to_datetime
 from astral import Observer
 from astral.sun import sun
 
+from plugins.weather.i18n import WeatherLocale
 from utils.http_client import get_http_session
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,8 @@ def _current_index(timeseries, now):
     return index
 
 
-def parse_yr_data(plugin, weather_data, aqi_data, tz, units, time_format, lat, long, now=None):
+def parse_yr_data(plugin, weather_data, aqi_data, tz, units, time_format, lat, long, now=None, locale=None):
+    locale = locale or WeatherLocale()
     timeseries = weather_data.get("properties", {}).get("timeseries", [])
     if not timeseries:
         raise RuntimeError("Yr response contained no timeseries.")
@@ -165,7 +167,7 @@ def parse_yr_data(plugin, weather_data, aqi_data, tz, units, time_format, lat, l
     local_now = now.astimezone(tz)
 
     data = {
-        "current_date": local_now.strftime("%A, %B %d"),
+        "current_date": locale.header_date(local_now),
         "current_day_icon": plugin.get_plugin_dir(f"icons/{current_icon}.png"),
         "current_temperature": str(round(_convert_temp(temperature, units))),
         "feels_like": str(round(_convert_temp(feels_like, units))),
@@ -173,14 +175,15 @@ def parse_yr_data(plugin, weather_data, aqi_data, tz, units, time_format, lat, l
         "units": units,
         "time_format": time_format,
     }
-    data["forecast"] = parse_yr_forecast(plugin, timeseries, tz, units, lat, local_now.date())
+    data["forecast"] = parse_yr_forecast(plugin, timeseries, tz, units, lat, local_now.date(), locale)
     data["hourly_forecast"] = parse_yr_hourly(plugin, timeseries[start:], tz, units, time_format)
     data["data_points"] = parse_yr_data_points(plugin, details, aqi_data, tz, units, time_format,
                                                lat, long, local_now)
     return data
 
 
-def parse_yr_forecast(plugin, timeseries, tz, units, lat, today):
+def parse_yr_forecast(plugin, timeseries, tz, units, lat, today, locale=None):
+    locale = locale or WeatherLocale()
     days = {}
     for entry in timeseries:
         t = _entry_time(entry)
@@ -224,7 +227,7 @@ def parse_yr_forecast(plugin, timeseries, tz, units, lat, today):
         icon = yr_symbol_to_icon(symbol, allow_night=False)
         moon_pct, moon_icon = plugin.get_moon_phase(day, lat)
         forecast.append({
-            "day": day.strftime("%a"),
+            "day": locale.forecast_day(day),
             "high": int(_convert_temp(max(bucket["temps"]), units)),
             "low": int(_convert_temp(min(bucket["temps"]), units)),
             "icon": plugin.get_plugin_dir(f"icons/{icon}.png"),
