@@ -20,11 +20,13 @@
 #     no camera/display auto-detect, audio off, Bluetooth off.
 #   * Disables services and timers InkyPi does not need (bluetooth, cups,
 #     udisks2, NFS client helpers, man-db/apt-daily timers, ...).
+#   * Enables the memory cgroup (cmdline.txt) so inkypi.service's
+#     MemoryHigh/MemoryMax limits take effect.
 #   * Sets the CPU governor to "performance" so renders run at full clock.
 #   * Caps the systemd journal size to reduce SD card writes.
 #
 # To undo: re-enable the services with `systemctl enable --now <name>`,
-# restore /boot/firmware/config.txt from config.txt.inkypi.bak, remove
+# restore /boot/firmware/config.txt and cmdline.txt from their .inkypi.bak, remove
 # /etc/NetworkManager/conf.d/99-inkypi-wifi-powersave.conf,
 # /etc/systemd/journald.conf.d/99-inkypi.conf, /etc/cloud/cloud-init.disabled
 # and the inkypi-cpu-governor
@@ -120,6 +122,23 @@ set_config_txt display_auto_detect 0
 set_config_txt gpu_mem 16
 if [ "$KEEP_BLUETOOTH" = false ]; then
   ensure_config_line "dtoverlay=disable-bt"
+fi
+
+# -----------------------------------------------------------------------------
+# Raspberry Pi kernels boot with cgroup_disable=memory, which silently turns
+# off MemoryHigh/MemoryMax in inkypi.service. Without them a runaway render can
+# starve the whole OS (SSH, WiFi) until the watchdog resets the board; with
+# them only InkyPi is reclaimed or restarted.
+CMDLINE_TXT=$(dirname "$CONFIG_TXT")/cmdline.txt
+if [ -f "$CMDLINE_TXT" ]; then
+  step "Enable the memory cgroup in $CMDLINE_TXT"
+  if grep -qw "cgroup_enable=memory" "$CMDLINE_TXT"; then
+    echo "    already enabled"
+  else
+    [ -f "$CMDLINE_TXT.inkypi.bak" ] || cp "$CMDLINE_TXT" "$CMDLINE_TXT.inkypi.bak"
+    sed -i '1 s/$/ cgroup_enable=memory/' "$CMDLINE_TXT"
+    echo "    added cgroup_enable=memory (backup: $CMDLINE_TXT.inkypi.bak)"
+  fi
 fi
 
 # -----------------------------------------------------------------------------

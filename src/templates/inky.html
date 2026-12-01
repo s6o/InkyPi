@@ -49,7 +49,11 @@
 
         document.addEventListener('DOMContentLoaded', function() {
             refreshImage();
-            setInterval(refreshImage, refreshIntervalMs);
+            // Don't poll the Pi from background tabs; catch up when shown again.
+            setInterval(() => { if (!document.hidden) refreshImage(); }, refreshIntervalMs);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) refreshImage();
+            });
         });
     </script>
     <script src="{{ url_for('static', filename='scripts/image_modal.js') }}"></script>

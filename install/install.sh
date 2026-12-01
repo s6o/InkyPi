@@ -5,7 +5,7 @@
 # Description: This script automates the installation of InkyPI and creation of
 #              the InkyPI service.
 #
-# Usage: ./install.sh [-W <waveshare_device>]
+# Usage: ./install.sh [-W <waveshare_device>] [-T]
 #        -W <waveshare_device> (optional) Install for a Waveshare device,
 #                               specifying the device model type, e.g. epd7in3e.
 #
@@ -16,6 +16,10 @@
 #
 #                               If not specified then the Pimoroni Inky display
 #                               is assumed.
+#        -T                     (optional) Skip the OS tuning (tune_low_resource.sh)
+#                               that is otherwise applied automatically on
+#                               low-resource boards (1 CPU core or < 1GB RAM,
+#                               e.g. Raspberry Pi Zero W).
 # =============================================================================
 
 # Formatting stuff
@@ -51,6 +55,7 @@ PIP_REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
 # empty means no WS support required, otherwise we expect the type of display
 # as per the WS naming convention.
 WS_TYPE=""
+SKIP_TUNING=false
 WS_REQUIREMENTS_FILE="$SCRIPT_DIR/ws-requirements.txt"
 
 # Where the driver is fetched from in the Waveshare e-Paper repository.  Most
@@ -89,8 +94,11 @@ resolve_waveshare_type() {
 
 # Parse the arguments, looking for the -W option.
 parse_arguments() {
-    while getopts ":W:" opt; do
+    while getopts ":W:T" opt; do
         case $opt in
+            T) SKIP_TUNING=true
+                echo "Skipping low-resource OS tuning (-T)."
+                ;;
             W) resolve_waveshare_type "$OPTARG"
                 echo "Optional parameter WS is set for Waveshare support.  Screen type is: $WS_TYPE"
                 ;;
@@ -277,13 +285,22 @@ create_venv(){
   show_loader "\tPrecompiling python bytecode. "
 }
 
-# Low-resource boards (e.g. Pi Zero W) benefit a lot from the optional OS
-# tuning in tune_low_resource.sh; point the user at it.
-suggest_low_resource_tuning() {
+# Low-resource boards (e.g. Pi Zero W) are barely usable without the OS tuning
+# in tune_low_resource.sh (WiFi power saving off, headless GPU settings, memory
+# cgroup for the service limits, ...), so apply it automatically. -T skips it.
+tune_low_resource_device() {
   local mem_kb
   mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
-  if [[ $(nproc) -le 1 || $mem_kb -lt 1048576 ]]; then
-    echo_header "[•] Low-resource device detected. For better performance run: sudo bash $SCRIPT_DIR/tune_low_resource.sh"
+  if [[ $(nproc) -gt 1 && $mem_kb -ge 1048576 ]]; then
+    return
+  fi
+  if [[ "$SKIP_TUNING" == true ]]; then
+    echo_header "[•] Low-resource device detected, tuning skipped (-T). To apply it later: sudo bash $SCRIPT_DIR/tune_low_resource.sh"
+    return
+  fi
+  echo_header "[•] Low-resource device detected, applying OS tuning (tune_low_resource.sh)."
+  if ! bash "$SCRIPT_DIR/tune_low_resource.sh"; then
+    echo_error "OS tuning failed; InkyPi is installed but may be slow. Retry with: sudo bash $SCRIPT_DIR/tune_low_resource.sh"
   fi
 }
 
@@ -456,5 +473,5 @@ install_app_service
 echo "Update JS and CSS files"
 (cd "$SCRIPT_DIR/.." && bash "$SCRIPT_DIR/update_vendors.sh" > /dev/null)
 
-suggest_low_resource_tuning
+tune_low_resource_device
 ask_for_reboot

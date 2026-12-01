@@ -61,11 +61,12 @@ To install InkyPi, follow these steps:
     ```
 3. Run the installation script with sudo:
     ```bash
-    sudo bash install/install.sh [-W <waveshare device model>]
+    sudo bash install/install.sh [-W <waveshare device model>] [-T]
     ``` 
      Option: 
     
     * -W \<waveshare device model\> - specify this parameter **ONLY** if installing for a Waveshare display.  After the -W option specify the Waveshare device model e.g. epd7in3f.
+    * -T - skip the OS tuning that is applied automatically on low-resource boards such as the Pi Zero W (see [Running on a Pi Zero W](docs/troubleshooting.md#running-on-a-pi-zero-w--low-resource-boards)).
 
     e.g. for Inky displays use:
     ```bash

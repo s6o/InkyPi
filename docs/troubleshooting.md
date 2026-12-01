@@ -158,14 +158,14 @@ Also consider supporting the important work of Freedom Forum, an organization de
 
 Built-in plugins render with Pillow, so they work without a browser and render in about a second even on a single-core Pi Zero W. The only exception is the **Screenshot** plugin: it needs Chromium, which is built for ARMv7+ and crashes with "Illegal instruction" on the ARMv6 CPU of the Pi Zero / Zero W / Pi 1, so it is hidden on those boards (plugins declaring `"requires_chromium": true` in `plugin-info.json` are hidden).
 
-For a noticeably faster device, run the optional OS tuning script after installing:
+On boards with one CPU core or less than 1GB of RAM, `install.sh` applies the OS tuning script `install/tune_low_resource.sh` automatically (pass `-T` to skip it). To apply it to an existing install, or again after changing settings:
 
 ```bash
 sudo bash install/tune_low_resource.sh
 sudo reboot
 ```
 
-It boots to the console instead of the desktop, disables Wi-Fi power saving (the main cause of a slow web UI), applies headless GPU settings, disables services and timers InkyPi does not need (Bluetooth, printing, NFS, automatic apt updates, cloud-init after first boot), sets the CPU governor to `performance` and limits the journal size. Pass `--keep-desktop` or `--keep-bluetooth` to skip those steps. The script header lists how to undo each change.
+It boots to the console instead of the desktop, disables Wi-Fi power saving (the main cause of a slow web UI), applies headless GPU settings, disables services and timers InkyPi does not need (Bluetooth, printing, NFS, automatic apt updates, cloud-init after first boot), enables the kernel memory cgroup so the service's `MemoryHigh`/`MemoryMax` limits apply (Raspberry Pi OS turns it off, so a runaway process could otherwise freeze the whole board), sets the CPU governor to `performance` and limits the journal size. Pass `--keep-desktop` or `--keep-bluetooth` to skip those steps. The script header lists how to undo each change.
 
 Waveshare displays no longer run a full `Clear()` refresh before every update. If you notice ghosting, add `"waveshare_clear_before_display": true` to `src/config/device.json`.
 

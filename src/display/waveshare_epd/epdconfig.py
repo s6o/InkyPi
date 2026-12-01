@@ -57,7 +57,10 @@ class RaspberryPi:
         self.GPIO_DC_PIN     = gpiozero.LED(self.DC_PIN)
         # self.GPIO_CS_PIN     = gpiozero.LED(self.CS_PIN)
         self.GPIO_PWR_PIN    = gpiozero.LED(self.PWR_PIN)
-        self.GPIO_BUSY_PIN   = gpiozero.Button(self.BUSY_PIN, pull_up = False)
+        # InputDevice instead of Button: Button enables edge events, which makes
+        # lgpio start a thread that wakes ~1600x/s forever (~5% CPU on a Pi
+        # Zero). The drivers only poll .value, so no edge events are needed.
+        self.GPIO_BUSY_PIN   = gpiozero.InputDevice(self.BUSY_PIN, pull_up = False)
 
         
 
