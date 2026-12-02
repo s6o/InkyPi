@@ -1,4 +1,15 @@
-# InkyPi 
+# InkyPi
+
+This is a heavily modified fork of [InkyPi](https://github.com/fatihak/InkyPi) to
+target the [Raspberry Pi Zero W(H)](https://www.raspberrypi.com/documentation/computers/zero.html#zerow-wh),
+all default plugins have been modified to work without headless Chromium.
+
+The expected OS variant to be used is [Raspberry Pi OS Lite (32bit)](https://www.raspberrypi.com/software/operating-systems/)
+to which the installation script will add several OS performance tuning configurations
+to improve the reliability and resource availability.
+
+More details on the Raspberry Pi Zero W(H) port can be found in [PI-ZERO-WH.md](./PI-ZERO-WH.md)
+
 
 <img src="./docs/images/inky_clock.jpg" />
 

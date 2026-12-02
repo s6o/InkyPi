@@ -167,6 +167,14 @@ frame to another network, e.g. when it is given away:
   from active local sessions.
 - Like the rest of the web UI there is no login: anyone on the frame's network can change it.
 
+### Idle CPU
+- Waveshare BUSY pin (`epdconfig.py`): `gpiozero.InputDevice` instead of `Button`. `Button` enables
+  edge events, and lgpio then runs a thread that wakes ~1600–3000 times a second even while the
+  display sleeps; the drivers only poll the pin value.
+- The home page no longer polls the current image from background browser tabs.
+- The refresh loop no longer sleeps a full interval when an update was requested while the previous
+  refresh was still running.
+
 ### Display pipeline
 - `waveshare_display.py`: the full `Clear()` before every update is off by default
   (saves a full ~4 s refresh). Re-enable with `"waveshare_clear_before_display": true` in `device.json`.
@@ -181,10 +189,15 @@ frame to another network, e.g. when it is given away:
 ### Service and installer
 - `install/inkypi.service`: removed `CPUQuota=40%`; `Nice=5`, `MemoryHigh=250M`, `MemoryMax=350M`.
 - `install/install.sh`: reinstall keeps the virtual environment; bytecode precompiled; vendor download
-  runs from the repo root (it silently failed when run from `install/`); suggests the tuning script on
-  low-resource devices.
+  runs from the repo root (it silently failed when run from `install/`); runs the OS tuning script
+  automatically on low-resource boards (one CPU core or under 1 GB RAM), `-T` skips it.
+- `install/install.sh` and `install/update.sh` skip `chromium-headless-shell` (~220 MB) on ARMv6, and
+  purge `chromium-headless-shell` / `chromium-common` if an earlier install left them behind (no
+  `autoremove`, so shared libraries Pillow may use are kept).
 
-### OS tuning: `install/tune_low_resource.sh` (applied on the device)
+### OS tuning: `install/tune_low_resource.sh`
+Applied automatically by `install.sh` on low-resource boards. To run it by hand (e.g. after installing
+with `-T`); it is idempotent:
 ```bash
 sudo bash install/tune_low_resource.sh [--keep-desktop] [--keep-bluetooth]
 sudo reboot
@@ -193,6 +206,10 @@ sudo reboot
 - Wi-Fi power saving off (NetworkManager `wifi.powersave = 2`)
 - `config.txt`: `gpu_mem=16`, KMS overlay and audio off, camera/display auto-detect off,
   `dtoverlay=disable-bt` (backup in `config.txt.inkypi.bak`)
+- Memory cgroup enabled (`cgroup_enable=memory` in `cmdline.txt`, backup in `cmdline.txt.inkypi.bak`).
+  Raspberry Pi OS boots with `cgroup_disable=memory`, which silently turns off `MemoryHigh`/`MemoryMax`
+  in `inkypi.service`; without them a runaway render can starve the whole board (SSH, Wi-Fi) until the
+  watchdog resets it
 - Disabled: bluetooth, hciuart, cups, udisks2, rpcbind/NFS client, ModemManager, triggerhappy,
   man-db / apt-daily / apt-daily-upgrade / dpkg-db-backup timers
   (**run `sudo apt update && sudo apt upgrade` manually**)
@@ -204,8 +221,36 @@ sudo reboot
 ### Docs and tests
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
-- `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122
-  (94 tests pass, including `tests/test_web.py` and `tests/test_wifi.py`; run with `PYTHONPATH=src pytest tests`).
+- `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122.
+  Other tests cover the web UI, WiFi, playlist API, scheduled refresh, panel power, Yr weather,
+  wall calendar and APOD captions. Run with `PYTHONPATH=src pytest tests`.
+
+## Features and fixes added in this fork
+Not performance work, but added while running the frame on the Pi Zero.
+
+- **Playlist HTTP API** (`src/blueprints/playlist.py`), e.g. for an iOS Shortcut:
+  - `GET /api/playlists/active` lists the active playlist's plugins with ready-made titles (the one on
+    screen marked ▶), plus a plain `titles` list.
+  - `POST /api/playlists/active/jump` with `{"index": n}` or `{"title": "..."}` (▶ mark optional) shows
+    that plugin and continues the cycle from it. Returns 202 as soon as the update is queued, so the
+    caller does not time out on slow renders; 409 if the playlist changed since it was listed.
+- **Weather**:
+  - **Yr (MET Norway)** provider (`yr.py`), no API key needed. Follows met.no's terms (coordinates
+    rounded to 4 decimals, `Expires`/`If-Modified-Since` caching); sun/moon times computed locally with
+    `astral`, air quality from Open-Meteo.
+  - **Language** setting (English, Estonian): data point labels, "Feels Like", "Last refresh", header
+    date and forecast day names. The Babel date helper is shared with the calendar
+    (`utils/date_locale.py`). Settings saved without a language render in English.
+  - Open-Meteo fixes: the Visibility tile crashed when no hourly value matched; air quality matched
+    hours in the system time zone instead of the location's.
+- **Calendar**: with no calendar URL the plugin renders a plain wall calendar of the current month
+  (today inverted, weekends semi-bold) with no network request, instead of failing. Blank URL entries
+  are skipped.
+- **APOD**: optional title and/or date caption in the top left corner, with date format and font size
+  options; black or white text depending on the image behind it.
+- **Scheduled refresh fix** (`model.py`): a plugin scheduled for HH:MM regenerated on every playlist
+  turn before that time each day, and could miss a day when it had not refreshed for over a day. It now
+  refreshes once the most recent scheduled time has passed and the latest refresh predates it.
 
 ## Remaining ideas
 
