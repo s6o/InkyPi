@@ -10,9 +10,24 @@ to improve the reliability and resource availability.
 
 More details on the Raspberry Pi Zero W(H) port can be found in [PI-ZERO-WH.md](./PI-ZERO-WH.md)
 
+## Development & Test kit
 
-<img src="./docs/images/inky_clock.jpg" />
+* [Waveshare 7.5 Inch E-Paper Display HAT Module Kit 800x480](https://www.amazon.de/dp/B075R4QY3L?ref=ppx_yo2ov_dt_b_fed_asin_title)
+* [Raspberry Pi Zero WH](https://www.amazon.de/dp/B07BHMRTTY?ref=ppx_yo2ov_dt_b_fed_asin_title)
+* [De-5V3A-Micro-New](https://www.amazon.de/dp/B01566WOAG?ref=ppx_yo2ov_dt_b_fed_asin_title)
+* [Intenso Micro SDHC memory card ](https://www.amazon.de/dp/B00YMZC6LK?ref=ppx_yo2ov_dt_b_fed_asin_title&th=1)
 
+For pacaging, no 3D priting is required, a few found screws and Lego pieces :-)
+
+ * [BGA 11x17 cm frames](https://www.bga.ee/raam-trendy-akruulklaas-muster-11x17-cm)
+
+<img src="./docs/images/test-kit-1.jpeg" />
+
+<img src="./docs/images/test-kit-2.jpeg" />
+
+<img src="./docs/images/test-kit-3.jpeg" />
+
+<img src="./docs/images/test-kit-frame.jpeg" />
 
 ## About InkyPi 
 InkyPi is an open-source, customizable E-Ink display powered by a Raspberry Pi. Designed for simplicity and flexibility, it allows you to effortlessly display the content you care about, with a simple web interface that makes setup and configuration effortless.
@@ -64,7 +79,7 @@ To install InkyPi, follow these steps:
 
 1. Clone the repository:
     ```bash
-    git clone https://github.com/fatihak/InkyPi.git
+    git clone https://github.com/s6o/InkyPi.git
     ```
 2. Navigate to the project directory:
     ```bash
