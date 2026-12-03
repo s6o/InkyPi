@@ -7,7 +7,8 @@ Supported views (same names as the FullCalendar views used before):
   timeGridWeek  - week containing today (displayPreviousDays) ...
   timeGrid      - ... or 7 days starting today
   listMonth     - agenda list from today to the end of the month
-  wallMonth     - event-free wall calendar of the current month (no calendar URLs)
+  wallMonth     - event-free wall calendar of the current month (no calendar URLs);
+                  public holidays from the holiday calendar are circled
 
 Day and month names are localized with Babel when it is installed; otherwise
 English names are used.
@@ -77,8 +78,10 @@ def format_time(dt, h12):
 
 # --------------------------------------------------------------------- renderer
 class CalendarRenderer:
-    def __init__(self, dimensions, view, raw_events, now, tz, settings, time_format, font_scale):
+    def __init__(self, dimensions, view, raw_events, now, tz, settings, time_format, font_scale,
+                 holidays=()):
         self.view = view
+        self.holidays = set(holidays)
         self.settings = settings
         self.now = now
         self.today = now.date()
@@ -142,7 +145,11 @@ class CalendarRenderer:
 
     # ------------------------------------------------------------- wall month
     def render_wall_month(self):
-        """Plain wall calendar: large day numbers, today inverted in a rounded square."""
+        """Plain wall calendar: large day numbers, today inverted in a rounded square.
+
+        Public holidays get a bold number in a circle; a holiday that is today is an
+        inverted (filled) circle instead of the rounded square.
+        """
         c = self.c
         first = self.today.replace(day=1)
         next_month = (first + timedelta(days=32)).replace(day=1)
@@ -188,12 +195,21 @@ class CalendarRenderer:
                 cx = x0 + col_w * (ci + 0.5)
                 cy = y0 + row_h * (w + 0.5)
                 fill = self.color
-                if d == self.today:
-                    half = side / 2
-                    c.draw.rounded_rectangle((cx - half, cy - half, cx + half, cy + half),
-                                             radius=side * 0.2, fill=self.color)
+                font_weight, size = weight(d), num_size
+                half = side / 2
+                square = (cx - half, cy - half, cx + half, cy + half)
+                if d in self.holidays:
+                    font_weight, size = "bold", num_size * 0.88  # bold digits clear the ring
+                    if d == self.today:
+                        c.draw.ellipse(square, fill=self.color)
+                        fill = c.background
+                    else:
+                        c.draw.ellipse(square, fill=c.background, outline=self.color,
+                                       width=max(2, round(side * 0.06)))
+                elif d == self.today:
+                    c.draw.rounded_rectangle(square, radius=side * 0.2, fill=self.color)
                     fill = c.background
-                c.text((cx, cy), str(d.day), c.font(num_size, weight(d)), fill=fill, anchor="mm")
+                c.text((cx, cy), str(d.day), c.font(size, font_weight), fill=fill, anchor="mm")
 
     # ------------------------------------------------------------- day grid
     def render_day_grid(self):
@@ -542,5 +558,6 @@ class CalendarRenderer:
                 c.draw.line((x0, y, x1, y), fill=self.color, width=1)
 
 
-def render_calendar(dimensions, view, events, now, tz, settings, time_format, font_scale):
-    return CalendarRenderer(dimensions, view, events, now, tz, settings, time_format, font_scale).render()
+def render_calendar(dimensions, view, events, now, tz, settings, time_format, font_scale, holidays=()):
+    return CalendarRenderer(dimensions, view, events, now, tz, settings, time_format, font_scale,
+                            holidays).render()

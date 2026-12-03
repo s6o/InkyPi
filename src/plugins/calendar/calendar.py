@@ -8,10 +8,20 @@ from io import BytesIO
 import logging
 import requests
 from utils.http_client import get_http_session
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+import time
 import pytz
 
 logger = logging.getLogger(__name__)
+
+# Google's holiday calendars label each event in its DESCRIPTION: public holidays
+# ("Riigipüha" in the et feeds, "Public holiday" in the en feeds) and observances
+# ("Tähtpäev" / "Observance"), which are working days. Only public holidays are circled.
+PUBLIC_HOLIDAY_LABELS = ("riigipüha", "public holiday")
+OBSERVANCE_LABELS = ("tähtpäev", "observance")
+HOLIDAY_CACHE_SECONDS = 24 * 3600
+HOLIDAY_RETRY_SECONDS = 3600
+_holiday_cache = {}  # url -> (fetched_at monotonic, set of dates)
 
 class Calendar(BasePlugin):
     def generate_settings_template(self):
@@ -44,6 +54,10 @@ class Calendar(BasePlugin):
         tz = pytz.timezone(timezone)
 
         current_dt = datetime.now(tz)
+        holidays = set()
+        holiday_url = (settings.get("holidayCalendarURL") or "").strip()
+        if view == "wallMonth" and holiday_url:
+            holidays = self.get_holidays(holiday_url)
         events = []
         if calendars:
             start, end = self.get_view_range(view, current_dt, settings)
@@ -57,7 +71,27 @@ class Calendar(BasePlugin):
             view = 'timeGrid'
 
         return render_calendar(dimensions, view, events, current_dt, tz, settings, time_format,
-                               FONT_SIZES.get(settings.get("fontSize", "normal"), 1))
+                               FONT_SIZES.get(settings.get("fontSize", "normal"), 1), holidays=holidays)
+
+    def get_holidays(self, url):
+        """Public holiday dates from a holiday calendar feed, cached for a day.
+
+        A failed fetch keeps the last good dates (retried after an hour) or, without
+        any, returns no holidays: the wall calendar is still drawn, just without circles.
+        """
+        now = time.monotonic()
+        cached = _holiday_cache.get(url)
+        if cached and now - cached[0] < HOLIDAY_CACHE_SECONDS:
+            return cached[1]
+        try:
+            dates = public_holidays(self.fetch_calendar(url))
+        except Exception as e:
+            logger.warning(f"Holiday calendar unavailable: {e}")
+            dates = cached[1] if cached else set()
+            _holiday_cache[url] = (now - HOLIDAY_CACHE_SECONDS + HOLIDAY_RETRY_SECONDS, dates)
+            return dates
+        _holiday_cache[url] = (now, dates)
+        return dates
     
     def fetch_ics_events(self, calendar_urls, colors, tz, start_range, end_range):
         parsed_events = []
@@ -149,3 +183,32 @@ class Calendar(BasePlugin):
         yiq = (r * 299 + g * 587 + b * 114) / 1000
 
         return '#000000' if yiq >= 150 else '#ffffff'
+
+
+def _label(event):
+    return str(event.get("description") or "").strip().lower()
+
+
+def public_holidays(cal):
+    """Dates of the public holidays in a parsed holiday calendar.
+
+    All-day events labelled as public holidays (see PUBLIC_HOLIDAY_LABELS) count.
+    A feed without Google's labels (no event carries one) is taken as a list of
+    holidays, so every all-day event counts. Multi-day events cover each day.
+    """
+    events = [e for e in cal.walk("VEVENT")
+              if "dtstart" in e and not isinstance(e.decoded("dtstart"), datetime)]
+    labelled = any(_label(e).startswith(PUBLIC_HOLIDAY_LABELS + OBSERVANCE_LABELS) for e in events)
+    dates = set()
+    for event in events:
+        if labelled and not _label(event).startswith(PUBLIC_HOLIDAY_LABELS):
+            continue
+        start = event.decoded("dtstart")
+        end = event.decoded("dtend") if "dtend" in event else start + timedelta(days=1)
+        if isinstance(end, datetime) or end <= start:
+            end = start + timedelta(days=1)
+        day = start
+        while day < end:
+            dates.add(day)
+            day += timedelta(days=1)
+    return dates

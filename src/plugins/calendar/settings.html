@@ -6,6 +6,16 @@
 </div>
 
 <div class="form-group">
+  <label for="holidayCalendarURL" class="form-label">Holiday calendar:</label>
+  <div class="form-group">
+    <input type="text" id="holidayCalendarURL" name="holidayCalendarURL" class="form-input"
+           placeholder="Holiday calendar URL (iCal)">
+    <button type="button" class="form-input" onclick="useEstonianHolidays()">Estonia (Google)</button>
+  </div>
+  <small>Public holidays (Riigipüha) are circled in the wall calendar, which is shown when no calendar above is set. Google's holiday calendars work; observances (Tähtpäev) are skipped.</small>
+</div>
+
+<div class="form-group">
     <div class="form-group">
         <label class="form-label">Layout: </label>
         <div class="button-group" id="viewSelector">
@@ -130,6 +140,12 @@
         });
     }
 
+    const ESTONIAN_HOLIDAYS_URL = 'https://calendar.google.com/calendar/ical/et.ee%23holiday%40group.v.calendar.google.com/public/basic.ics';
+
+    function useEstonianHolidays() {
+        document.getElementById('holidayCalendarURL').value = ESTONIAN_HOLIDAYS_URL;
+    }
+
     function addCalendarInput(url = '', color = '#007BFF') {
         const calendarList = document.getElementById('calendarList');
 
@@ -201,6 +217,7 @@
             document.getElementById("endTimeInterval").value = pluginSettings.endTimeInterval;
 
             document.getElementById("displayWeeks").value = pluginSettings.displayWeeks;
+            document.getElementById("holidayCalendarURL").value = pluginSettings.holidayCalendarURL || '';
             
             if (pluginSettings["calendarURLs[]"]) {
                 calendars = pluginSettings["calendarURLs[]"].map((url, i) => ({

@@ -91,3 +91,164 @@ def test_blank_urls_are_dropped_with_their_colors(monkeypatch):
                        "calendarColors[]": ["#111111", "#222222"]})
     plugin.generate_image(settings, _device_config())
     assert fetched["pairs"] == [("https://example.com/a.ics", "#222222")]
+
+
+# --------------------------------------------------------------- holiday calendar
+from datetime import date  # noqa: E402
+
+from PIL import Image  # noqa: E402
+
+GOOGLE_FEED = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261224
+DTEND;VALUE=DATE:20261225
+SUMMARY:Jõululaupäev
+DESCRIPTION:Riigipüha
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261225
+DTEND;VALUE=DATE:20261226
+SUMMARY:Esimene jõulupüha
+DESCRIPTION:Riigipüha
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261108
+DTEND;VALUE=DATE:20261109
+SUMMARY:Isadepäev
+DESCRIPTION:Tähtpäev\\nTähtpäevade peitmiseks ...
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260224
+DTEND;VALUE=DATE:20260225
+SUMMARY:Independence Day
+DESCRIPTION:Public holiday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261223T100000Z
+DTEND:20261223T110000Z
+SUMMARY:Timed event
+DESCRIPTION:Riigipüha
+END:VEVENT
+END:VCALENDAR
+"""
+
+PLAIN_FEED = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261231
+DTEND;VALUE=DATE:20270102
+SUMMARY:Break
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def _parse(text):
+    import icalendar
+    return icalendar.Calendar.from_ical(text)
+
+
+def test_public_holidays_keep_only_riigipuha_and_public_holiday():
+    assert calendar_module.public_holidays(_parse(GOOGLE_FEED)) == {
+        date(2026, 12, 24), date(2026, 12, 25), date(2026, 2, 24)}
+
+
+def test_unlabelled_feed_counts_every_all_day_event_and_spans_days():
+    assert calendar_module.public_holidays(_parse(PLAIN_FEED)) == {date(2026, 12, 31), date(2027, 1, 1)}
+
+
+def _render_dec(now, holidays):
+    return render_calendar((800, 480), "wallMonth", [], TZ.localize(now), TZ, SETTINGS, "24h", 1,
+                           holidays=holidays).convert("L")
+
+
+# December 2026: Tue 1st .. Thu 31st, 5 week rows; Dec 24 = Thu (col 3), Dec 25 = Fri (col 4), row 3.
+
+
+def _changed_cell(before, after):
+    """Centre and half side of the bounding box of the pixels that differ."""
+    diff = [(x, y) for x in range(before.width) for y in range(before.height)
+            if abs(before.getpixel((x, y)) - after.getpixel((x, y))) > 64]
+    assert diff, "the holiday must change the drawing"
+    xs, ys = [x for x, _ in diff], [y for _, y in diff]
+    # Only Dec 24's cell changes (Thursday, column 4 of 7).
+    assert 3 * before.width / 7 - 5 <= min(xs) and max(xs) <= 4 * before.width / 7 + 5
+    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2, (max(xs) - min(xs)) // 2
+
+
+def test_holiday_circle_outline_today_square_and_filled_holiday_today():
+    plain = _render_dec(datetime(2026, 12, 3, 12), set())
+    circled = _render_dec(datetime(2026, 12, 3, 12), {date(2026, 12, 24)})
+    cx, cy, half = _changed_cell(plain, circled)
+    # Outline circle: dark ring, white inside next to the number, and the cell's corner
+    # stays white (a circle, not the rounded square).
+    assert circled.getpixel((cx - half + 1, cy)) < 128
+    assert circled.getpixel((cx - int(half * 0.75), cy)) > 200
+    assert circled.getpixel((cx - half + 2, cy - half + 2)) > 200
+
+    today_holiday = _render_dec(datetime(2026, 12, 24, 12), {date(2026, 12, 24)})
+    assert today_holiday.getpixel((cx - int(half * 0.75), cy)) < 64     # filled circle
+    assert today_holiday.getpixel((cx - half + 2, cy - half + 2)) > 200  # still round
+
+    today_plain = _render_dec(datetime(2026, 12, 24, 12), set())
+    assert today_plain.getpixel((cx - half + 4, cy - half + 4)) < 64     # rounded square
+
+
+def test_holiday_number_is_bold():
+    """Thursday's number is normal weight, but bold when it is a holiday."""
+    plain = _render_dec(datetime(2026, 12, 3, 12), set())
+    bold = _render_dec(datetime(2026, 12, 3, 12), {date(2026, 12, 24)})
+    cx, cy, half = _changed_cell(plain, bold)
+    # Inside the circle only, so the ring itself is not counted.
+    box = (cx - int(half * 0.6), cy - int(half * 0.5), cx + int(half * 0.6), cy + int(half * 0.5))
+    ink = [sum(im.crop(box).point(lambda p: 255 if p < 128 else 0).histogram()[255:]) for im in (plain, bold)]
+    assert ink[0] > 0 and ink[1] > ink[0] * 1.1
+
+
+def _plugin_settings(**extra):
+    return dict(SETTINGS, viewMode="dayGridMonth", **extra)
+
+
+def test_holiday_feed_is_fetched_cached_and_failure_tolerant(monkeypatch):
+    calendar_module._holiday_cache.clear()
+    plugin = Calendar({"id": "calendar"})
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if len(calls) > 1:
+            raise RuntimeError("offline")
+        return _parse(GOOGLE_FEED)
+
+    seen = []
+    monkeypatch.setattr(plugin, "fetch_calendar", fetch)
+    monkeypatch.setattr(calendar_module, "render_calendar",
+                        lambda *a, holidays=(), **k: seen.append(set(holidays)) or Image.new("RGB", (8, 8)))
+    settings = _plugin_settings(holidayCalendarURL=" https://example.com/h.ics ")
+    plugin.generate_image(settings, _device_config())
+    plugin.generate_image(settings, _device_config())        # cached: no second fetch
+    assert calls == ["https://example.com/h.ics"]
+    assert date(2026, 12, 24) in seen[0] and seen[0] == seen[1]
+
+    # Expired cache + failing fetch: keeps the last good dates.
+    url = "https://example.com/h.ics"
+    fetched_at, dates = calendar_module._holiday_cache[url]
+    calendar_module._holiday_cache[url] = (fetched_at - calendar_module.HOLIDAY_CACHE_SECONDS - 1, dates)
+    plugin.generate_image(settings, _device_config())
+    assert len(calls) == 2 and seen[2] == seen[0]
+
+    # No cache at all + failing fetch: still renders, without holidays.
+    calendar_module._holiday_cache.clear()
+    plugin.generate_image(settings, _device_config())
+    assert seen[3] == set()
+    calendar_module._holiday_cache.clear()
+
+
+def test_holiday_feed_not_fetched_for_event_views(monkeypatch):
+    plugin = Calendar({"id": "calendar"})
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: pytest.fail("holiday feed only for the wall view"))
+    monkeypatch.setattr(plugin, "fetch_ics_events", lambda *a: [])
+    plugin.generate_image(_plugin_settings(holidayCalendarURL="https://example.com/h.ics",
+                                           **{"calendarURLs[]": ["https://example.com/a.ics"],
+                                              "calendarColors[]": ["#000000"]}), _device_config())
