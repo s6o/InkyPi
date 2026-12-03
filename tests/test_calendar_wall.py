@@ -252,3 +252,91 @@ def test_holiday_feed_not_fetched_for_event_views(monkeypatch):
     plugin.generate_image(_plugin_settings(holidayCalendarURL="https://example.com/h.ics",
                                            **{"calendarURLs[]": ["https://example.com/a.ics"],
                                               "calendarColors[]": ["#000000"]}), _device_config())
+
+
+REGIONAL_FEED = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261003
+SUMMARY:Day of German Unity
+DESCRIPTION:Public holiday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261101
+SUMMARY:All Saints' Day
+DESCRIPTION:Public holiday in Bavaria\\, Saxony
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261108
+SUMMARY:Some day
+DESCRIPTION:Observance in Bavaria
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def test_regional_holidays_are_not_circled():
+    assert calendar_module.public_holidays(_parse(REGIONAL_FEED)) == {date(2026, 10, 3)}
+
+
+@pytest.mark.parametrize("settings, url", [
+    ({}, None),
+    ({"holidayCalendar": "none", "holidayCalendarURL": "https://example.com/h.ics"}, None),
+    ({"holidayCalendar": "EE"}, "https://calendar.google.com/calendar/ical/en.ee%23holiday%40group.v.calendar.google.com/public/basic.ics"),
+    ({"holidayCalendar": "US", "holidayCalendarURL": "https://example.com/h.ics"},
+     "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics"),
+    ({"holidayCalendar": "custom", "holidayCalendarURL": " https://example.com/h.ics "}, "https://example.com/h.ics"),
+    ({"holidayCalendar": "custom", "holidayCalendarURL": ""}, None),
+    ({"holidayCalendarURL": "https://example.com/h.ics"}, "https://example.com/h.ics"),  # saved before the list
+    ({"holidayCalendar": "XX"}, None),
+])
+def test_holiday_calendar_url(settings, url):
+    assert calendar_module.holiday_calendar_url(settings) == url
+
+
+def test_country_list_in_settings_template():
+    from plugins.calendar.holiday_calendars import GOOGLE_HOLIDAY_CALENDARS
+    params = Calendar({"id": "calendar"}).generate_settings_template()
+    names = [name for _, name in params["holiday_calendars"]]
+    assert len(names) == len(GOOGLE_HOLIDAY_CALENDARS) > 200 and names == sorted(names)
+    assert params["holiday_calendar_ids"]["EE"] == "ee" and params["holiday_calendar_ids"]["DE"] == "german"
+
+
+def test_region_adds_its_regional_holidays():
+    cal = _parse(REGIONAL_FEED)
+    assert calendar_module.public_holidays(cal, "Saxony") == {date(2026, 10, 3), date(2026, 11, 1)}
+    assert calendar_module.public_holidays(cal, "Berlin") == {date(2026, 10, 3)}
+    # Observances in a region never count; regions come only from public holidays.
+    assert calendar_module.holiday_regions(calendar_module.holiday_entries(cal)) == ["Bavaria", "Saxony"]
+
+
+def test_holiday_regions_api(monkeypatch):
+    calendar_module._holiday_cache.clear()
+    plugin = Calendar({"id": "calendar"})
+    urls = []
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: urls.append(url) or _parse(REGIONAL_FEED))
+    assert plugin.handle_api("holiday_regions", {"country": "DE"}, "GET") == ["Bavaria", "Saxony"]
+    assert urls == [calendar_module.google_holiday_url("DE")]
+    assert plugin.handle_api("holiday_regions", {"url": "https://example.com/h.ics"}, "GET") == ["Bavaria", "Saxony"]
+    with pytest.raises(ValueError):
+        plugin.handle_api("holiday_regions", {"country": "XX"}, "GET")
+    with pytest.raises(NotImplementedError):
+        plugin.handle_api("other", {}, "GET")
+
+    calendar_module._holiday_cache.clear()
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: (_ for _ in ()).throw(RuntimeError("offline")))
+    with pytest.raises(RuntimeError):
+        plugin.handle_api("holiday_regions", {"country": "DE"}, "GET")
+    calendar_module._holiday_cache.clear()
+
+
+def test_region_setting_reaches_the_renderer(monkeypatch):
+    calendar_module._holiday_cache.clear()
+    plugin = Calendar({"id": "calendar"})
+    seen = []
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: _parse(REGIONAL_FEED))
+    monkeypatch.setattr(calendar_module, "render_calendar",
+                        lambda *a, holidays=(), **k: seen.append(set(holidays)) or Image.new("RGB", (8, 8)))
+    plugin.generate_image(_plugin_settings(holidayCalendar="DE", holidayRegion="Bavaria"), _device_config())
+    assert seen == [{date(2026, 10, 3), date(2026, 11, 1)}]
+    calendar_module._holiday_cache.clear()

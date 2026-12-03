@@ -6,13 +6,27 @@
 </div>
 
 <div class="form-group">
-  <label for="holidayCalendarURL" class="form-label">Holiday calendar:</label>
-  <div class="form-group">
-    <input type="text" id="holidayCalendarURL" name="holidayCalendarURL" class="form-input"
-           placeholder="Holiday calendar URL (iCal)">
-    <button type="button" class="form-input" onclick="useEstonianHolidays()">Estonia (Google)</button>
+  <div class="form-group nowrap">
+    <label for="holidayCalendar" class="form-label">Holiday calendar:</label>
+    <select id="holidayCalendar" name="holidayCalendar" class="form-input" onchange="updateHolidayURL()">
+      <option value="none">None</option>
+      {% for code, name in holiday_calendars %}
+        <option value="{{ code }}">{{ name }}</option>
+      {% endfor %}
+      <option value="custom">Custom URL…</option>
+    </select>
   </div>
-  <small>Public holidays (Riigipüha) are circled in the wall calendar, which is shown when no calendar above is set. Google's holiday calendars work; observances (Tähtpäev) are skipped.</small>
+  <div class="form-group" id="holidayURLGroup">
+    <input type="text" id="holidayCalendarURL" name="holidayCalendarURL" class="form-input"
+           placeholder="Holiday calendar URL (iCal)" onchange="loadHolidayRegions()">
+  </div>
+  <div class="form-group nowrap" id="holidayRegionGroup" style="display: none">
+    <label for="holidayRegion" class="form-label">Region:</label>
+    <select id="holidayRegion" name="holidayRegion" class="form-input">
+      <option value="">Nationwide holidays only</option>
+    </select>
+  </div>
+  <small>Public holidays are circled in the wall calendar, which is shown when no calendar above is set. Countries use Google's holiday calendars; observances are skipped, and regional holidays count only for the chosen region.</small>
 </div>
 
 <div class="form-group">
@@ -140,10 +154,49 @@
         });
     }
 
-    const ESTONIAN_HOLIDAYS_URL = 'https://calendar.google.com/calendar/ical/et.ee%23holiday%40group.v.calendar.google.com/public/basic.ics';
+    // Google calendar ids of the countries, to recognize a URL saved before the list existed.
+    const HOLIDAY_CALENDAR_IDS = {{ holiday_calendar_ids | tojson }};
 
-    function useEstonianHolidays() {
-        document.getElementById('holidayCalendarURL').value = ESTONIAN_HOLIDAYS_URL;
+    function updateHolidayURL() {
+        const custom = document.getElementById('holidayCalendar').value === 'custom';
+        document.getElementById('holidayURLGroup').style.display = custom ? '' : 'none';
+        loadHolidayRegions();
+    }
+
+    // Fill the region drop-down from the chosen feed; hidden when the feed has no regions.
+    let holidayRegionRequest = 0;
+    async function loadHolidayRegions(selected) {
+        const choice = document.getElementById('holidayCalendar').value;
+        const select = document.getElementById('holidayRegion');
+        const group = document.getElementById('holidayRegionGroup');
+        const keep = selected !== undefined ? selected : select.value;
+        const request = ++holidayRegionRequest;
+        let regions = [];
+        const url = document.getElementById('holidayCalendarURL').value.trim();
+        const query = choice === 'custom' ? (url ? 'url=' + encodeURIComponent(url) : null)
+                    : choice !== 'none' ? 'country=' + encodeURIComponent(choice) : null;
+        if (query) {
+            try {
+                const response = await fetch('/plugin/calendar/api/holiday_regions?' + query);
+                if (response.ok) regions = await response.json();
+            } catch (e) { /* offline: nationwide holidays only */ }
+        }
+        if (request !== holidayRegionRequest) return;  // a newer choice was made meanwhile
+        select.length = 1;
+        regions.forEach(region => select.add(new Option(region, region)));
+        if (keep && !regions.includes(keep)) select.add(new Option(keep, keep));  // feed unavailable
+        select.value = keep || '';
+        group.style.display = select.length > 1 ? '' : 'none';
+    }
+
+    function holidayChoiceFor(url) {
+        if (!url) return 'none';
+        const match = url.match(/\/ical\/[a-z]+\.([a-z_]+)(?:%23|#)holiday(?:%40|@)group\.v\.calendar\.google\.com/i);
+        if (match) {
+            const code = Object.keys(HOLIDAY_CALENDAR_IDS).find(c => HOLIDAY_CALENDAR_IDS[c] === match[1].toLowerCase());
+            if (code) return code;
+        }
+        return 'custom';
     }
 
     function addCalendarInput(url = '', color = '#007BFF') {
@@ -218,6 +271,8 @@
 
             document.getElementById("displayWeeks").value = pluginSettings.displayWeeks;
             document.getElementById("holidayCalendarURL").value = pluginSettings.holidayCalendarURL || '';
+            document.getElementById("holidayCalendar").value =
+                pluginSettings.holidayCalendar || holidayChoiceFor(pluginSettings.holidayCalendarURL);
             
             if (pluginSettings["calendarURLs[]"]) {
                 calendars = pluginSettings["calendarURLs[]"].map((url, i) => ({
@@ -247,5 +302,8 @@
         });
 
         updateViewDependentOptions(viewMode)
+        document.getElementById('holidayURLGroup').style.display =
+            document.getElementById('holidayCalendar').value === 'custom' ? '' : 'none';
+        loadHolidayRegions(loadPluginSettings ? (pluginSettings.holidayRegion || '') : '');
     });
 </script>
