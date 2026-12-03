@@ -1,0 +1,378 @@
+<style>
+  .ttp-route {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 6px 12px;
+    margin: 8px 0;
+  }
+  .ttp-route-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .ttp-route .form-group label {
+    min-width: 9.5rem;
+  }
+  .ttp-route select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ttp-warning, .ttp-status-error {
+    color: var(--remove-btn-color);
+  }
+  #ttpStatusText {
+    flex: 1;
+  }
+  #ttpRefreshBtn {
+    flex: 0 0 auto;
+  }
+</style>
+
+<div class="form-group nowrap">
+  <label for="ttpLanguage" class="form-label" data-i18n="language">Language</label>
+  <select id="ttpLanguage" name="language" class="form-input">
+    {% for code, name in languages.items() %}
+      <option value="{{ code }}">{{ name }}</option>
+    {% endfor %}
+  </select>
+</div>
+
+<div class="form-group nowrap">
+  <label for="ttpFontSize" class="form-label" data-i18n="fontSize">Font Size</label>
+  <select id="ttpFontSize" name="fontSize" class="form-input">
+    {% for key, label in font_sizes %}
+      <option value="{{ key }}" {% if key == 'normal' %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+</div>
+
+<div class="form-group">
+  <label class="form-label" data-i18n="dataStatus">Transport data</label>
+  <span id="ttpStatusText"></span>
+  <button type="button" id="ttpRefreshBtn" class="form-input" data-i18n="checkUpdates">Check for updates</button>
+</div>
+
+<div>
+  <label class="form-label" data-i18n="routes">Routes</label>
+  <div id="ttpRouteList"></div>
+  <button type="button" id="ttpAddRouteBtn" class="form-input collapsible" data-i18n="addRoute">Add route</button>
+  <small data-i18n="hint">The screen shows the departures at the time it was drawn: refresh it every 5–15 minutes.</small>
+</div>
+
+<script>
+(() => {
+  const I18N = {{ ttp_i18n | tojson }};
+  const TRANSPORTS = {{ transport_types | tojson }};
+  const MAX_ROUTES = {{ max_routes | tojson }};
+  const API = {{ url_for('plugin.plugin_api', plugin_id=plugin.id, action='status') | tojson }}.replace(/status$/, '');
+  const FIELDS = ['transport', 'route', 'direction', 'fromStop', 'toStop'];
+
+  let lang = 'en';
+  let entriesCreated = false;
+  const cache = new Map();
+
+  const list = document.getElementById('ttpRouteList');
+  const addBtn = document.getElementById('ttpAddRouteBtn');
+  const refreshBtn = document.getElementById('ttpRefreshBtn');
+  const statusText = document.getElementById('ttpStatusText');
+  const languageSelect = document.getElementById('ttpLanguage');
+
+  function t(key, vars = {}) {
+    const text = (I18N.settings[lang] || {})[key] || I18N.settings.en[key] || key;
+    return text.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? vars[k] : ''));
+  }
+
+  // ---------------------------------------------------------------- API
+  async function api(action, params = {}, method = 'GET') {
+    let url = API + action;
+    const options = {method};
+    if (method === 'GET') {
+      if (Object.keys(params).length) url += '?' + new URLSearchParams(params);
+    } else {
+      options.headers = {'Content-Type': 'application/json'};
+      options.body = JSON.stringify(params);
+    }
+    const response = await fetch(url, options);
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    return body;
+  }
+
+  async function cachedApi(action, params) {
+    const key = action + JSON.stringify(params);
+    if (!cache.has(key)) {
+      cache.set(key, api(action, params).catch(e => { cache.delete(key); throw e; }));
+    }
+    return cache.get(key);
+  }
+
+  // ---------------------------------------------------------------- selects
+  /** Replace the options of a select; returns false if `selected` is set but not offered. */
+  function fillSelect(select, items, selected, placeholderKey = 'choose') {
+    select.innerHTML = '';
+    const placeholder = new Option(t(placeholderKey), '');
+    placeholder.dataset.placeholder = placeholderKey;
+    select.add(placeholder);
+    for (const item of items) select.add(new Option(item.label, item.value));
+    const found = !selected || items.some(item => item.value === selected);
+    select.value = found && selected ? selected : '';
+    return found;
+  }
+
+  function transportLabel(type) {
+    return (I18N.transport[lang] || I18N.transport.en)[type] || type;
+  }
+
+  // ---------------------------------------------------------------- route entries
+  function makeRow(entry, field) {
+    const row = document.createElement('div');
+    row.className = 'form-group nowrap';
+    const label = document.createElement('label');
+    label.className = 'form-label';
+    label.dataset.i18n = field === 'route' ? 'routeNum' : field;
+    label.textContent = t(label.dataset.i18n);
+    const select = document.createElement('select');
+    select.name = field + '[]';
+    select.className = 'form-input';
+    label.htmlFor = select.id = `ttp-${field}-${Math.random().toString(36).slice(2, 9)}`;
+    row.append(label, select);
+    entry.sel[field] = select;
+    return row;
+  }
+
+  function createEntry() {
+    const entry = document.createElement('div');
+    entry.className = 'ttp-route';
+    entry.sel = {};
+    entry.stops = [];
+
+    const header = document.createElement('div');
+    header.className = 'ttp-route-header';
+    const title = document.createElement('label');
+    title.className = 'form-label ttp-route-title';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove-btn';
+    remove.textContent = '✕';
+    remove.dataset.i18nTitle = 'remove';
+    remove.title = t('remove');
+    remove.onclick = () => { entry.remove(); renumber(); };
+    header.append(title, remove);
+    entry.append(header);
+
+    for (const field of FIELDS) entry.append(makeRow(entry, field));
+    entry.warning = document.createElement('small');
+    entry.warning.className = 'ttp-warning';
+    entry.warning.hidden = true;
+    entry.append(entry.warning);
+
+    fillSelect(entry.sel.transport, TRANSPORTS.map(type => ({value: type, label: transportLabel(type)})), '');
+    for (const field of FIELDS.slice(1)) fillSelect(entry.sel[field], [], '');
+
+    entry.sel.transport.onchange = () => guarded(entry, () => loadRoutes(entry));
+    entry.sel.route.onchange = () => guarded(entry, () => loadDirections(entry));
+    entry.sel.direction.onchange = () => guarded(entry, () => loadStops(entry));
+    entry.sel.fromStop.onchange = () => updateToStops(entry);
+    return entry;
+  }
+
+  function warn(entry, message) {
+    entry.warning.textContent = message || '';
+    entry.warning.hidden = !message;
+  }
+
+  async function guarded(entry, action) {
+    warn(entry, '');
+    try {
+      return await action();
+    } catch (e) {
+      warn(entry, e.message);
+      return false;
+    }
+  }
+
+  function clearFrom(entry, field) {
+    for (const f of FIELDS.slice(FIELDS.indexOf(field))) fillSelect(entry.sel[f], [], '');
+  }
+
+  async function loadRoutes(entry, want) {
+    clearFrom(entry, 'route');
+    const transport = entry.sel.transport.value;
+    if (!transport) return true;
+    fillSelect(entry.sel.route, [], '', 'loading');
+    const routes = await cachedApi('routes', {transport});
+    return fillSelect(entry.sel.route, routes.map(r => ({value: r.num, label: `${r.num}  ${r.name}`})), want);
+  }
+
+  async function loadDirections(entry, want) {
+    clearFrom(entry, 'direction');
+    const route = entry.sel.route.value;
+    if (!route) return true;
+    fillSelect(entry.sel.direction, [], '', 'loading');
+    const directions = await cachedApi('directions', {transport: entry.sel.transport.value, route});
+    const found = fillSelect(entry.sel.direction, directions.map(d => ({value: d.key, label: d.name})), want);
+    if (!want && directions.length === 1) {
+      entry.sel.direction.value = directions[0].key;
+      return loadStops(entry);
+    }
+    return found;
+  }
+
+  async function loadStops(entry, wantFrom, wantTo) {
+    clearFrom(entry, 'fromStop');
+    entry.stops = [];
+    const direction = entry.sel.direction.value;
+    if (!direction) return true;
+    fillSelect(entry.sel.fromStop, [], '', 'loading');
+    entry.stops = await cachedApi('stops', {
+      transport: entry.sel.transport.value, route: entry.sel.route.value, direction});
+    // Departure: any stop but the last; destination: the stops after the departure.
+    const found = fillSelect(entry.sel.fromStop,
+      entry.stops.slice(0, -1).map(s => ({value: s.id, label: s.name})), wantFrom);
+    return updateToStops(entry, wantTo) && found;
+  }
+
+  function updateToStops(entry, want) {
+    const keep = want === undefined ? entry.sel.toStop.value : want;
+    const index = entry.stops.findIndex(s => s.id === entry.sel.fromStop.value);
+    const after = index < 0 ? [] : entry.stops.slice(index + 1);
+    const found = fillSelect(entry.sel.toStop, after.map(s => ({value: s.id, label: s.name})), keep);
+    return want === undefined ? true : found;
+  }
+
+  /** Re-select saved values level by level; warn if one disappeared from the data. */
+  async function restore(entry, saved) {
+    const ok = await guarded(entry, async () => {
+      if (!TRANSPORTS.includes(saved.transport)) return !saved.transport;
+      entry.sel.transport.value = saved.transport;
+      if (!(await loadRoutes(entry, saved.route)) || !saved.route) return !saved.route;
+      if (!(await loadDirections(entry, saved.direction)) || !saved.direction) return !saved.direction;
+      return loadStops(entry, saved.fromStop, saved.toStop);
+    });
+    if (ok === false && entry.warning.hidden) warn(entry, t('notFound'));
+  }
+
+  function renumber() {
+    const entries = list.querySelectorAll('.ttp-route');
+    entries.forEach((entry, i) => {
+      entry.querySelector('.ttp-route-title').textContent = `${t('route')} ${i + 1}`;
+      entry.querySelector('.remove-btn').hidden = entries.length <= 1;
+    });
+    addBtn.hidden = entries.length >= MAX_ROUTES;
+  }
+
+  async function addRoute(saved) {
+    if (list.querySelectorAll('.ttp-route').length >= MAX_ROUTES) return;
+    const entry = createEntry();
+    list.append(entry);
+    renumber();
+    await restore(entry, saved || {transport: 'bus'});
+  }
+
+  function savedRoutes() {
+    if (!loadPluginSettings) return [];
+    const values = FIELDS.map(f => {
+      const v = pluginSettings[f + '[]'];
+      return Array.isArray(v) ? v : (v ? [v] : []);
+    });
+    const count = Math.max(0, ...values.map(v => v.length));
+    const routes = [];
+    for (let i = 0; i < Math.min(count, MAX_ROUTES); i++) {
+      const route = {};
+      FIELDS.forEach((f, j) => { route[f] = values[j][i] || ''; });
+      routes.push(route);
+    }
+    return routes;
+  }
+
+  async function createEntries() {
+    if (entriesCreated) return;
+    entriesCreated = true;
+    const routes = savedRoutes();
+    if (!routes.length) routes.push(null);
+    for (const route of routes) await addRoute(route);
+  }
+
+  // ---------------------------------------------------------------- data status
+  function showStatus(status) {
+    statusText.classList.remove('ttp-status-error');
+    const parts = [];
+    if (status.last_check) {
+      const locale = lang === 'et' ? 'et-EE' : 'en-GB';
+      parts.push(t('dataUpdated', {date: new Date(status.last_check * 1000).toLocaleString(locale)}));
+    }
+    if (status.last_error) {
+      parts.push(t('dataError', {error: status.last_error}));
+      statusText.classList.add('ttp-status-error');
+    }
+    if (!status.ready) parts.push(t('dataMissing'));
+    statusText.textContent = parts.join(' · ');
+  }
+
+  function showError(e) {
+    statusText.textContent = t('dataError', {error: e.message});
+    statusText.classList.add('ttp-status-error');
+    refreshBtn.textContent = t('retry');
+    refreshBtn.dataset.i18n = 'retry';
+  }
+
+  async function refreshData() {
+    refreshBtn.disabled = true;
+    statusText.classList.remove('ttp-status-error');
+    statusText.textContent = t('dataDownloading');
+    try {
+      const status = await api('refresh', {}, 'POST');
+      cache.clear();
+      showStatus(status);
+      refreshBtn.dataset.i18n = 'checkUpdates';
+      refreshBtn.textContent = t('checkUpdates');
+      if (status.ready) await createEntries();
+    } catch (e) {
+      showError(e);
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- language
+  function applyLanguage() {
+    lang = I18N.settings[languageSelect.value] ? languageSelect.value : 'en';
+    document.querySelectorAll('#settingsForm [data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('#settingsForm [data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+    document.querySelectorAll('#settingsForm option[data-placeholder]').forEach(o => { o.textContent = t(o.dataset.placeholder); });
+    list.querySelectorAll('.ttp-route').forEach(entry => {
+      for (const option of entry.sel.transport.options) {
+        if (option.value) option.textContent = transportLabel(option.value);
+      }
+    });
+    renumber();
+  }
+
+  // ---------------------------------------------------------------- init
+  addBtn.onclick = () => addRoute();
+  refreshBtn.onclick = refreshData;
+  languageSelect.onchange = applyLanguage;
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    if (loadPluginSettings) {
+      if (pluginSettings.language) languageSelect.value = pluginSettings.language;
+      if (pluginSettings.fontSize) document.getElementById('ttpFontSize').value = pluginSettings.fontSize;
+    }
+    applyLanguage();
+    statusText.textContent = t('loading');
+    let status;
+    try {
+      status = await api('status');
+    } catch (e) {
+      showError(e);
+      return;
+    }
+    if (status.ready) {
+      showStatus(status);
+      await createEntries();
+    } else {
+      await refreshData();  // first run: download the data, then build the form
+    }
+  });
+})();
+</script>
