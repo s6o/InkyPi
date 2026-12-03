@@ -65,6 +65,24 @@ class BasePlugin:
         """
         pass  # Default implementation does nothing
 
+    def handle_api(self, action, args, method):
+        """Optional JSON API for the plugin's settings page.
+
+        Served at /plugin/<plugin_id>/api/<action> (GET and POST). Override to let
+        settings.html fetch data dynamically, e.g. to fill dependent drop-downs.
+
+        Args:
+            action: The <action> path segment.
+            args: Request parameters (query string, plus form/JSON body for POST).
+            method: "GET" or "POST".
+
+        Returns:
+            A JSON-serializable value. Raise NotImplementedError for an unknown
+            action (404), ValueError for bad parameters (400) and RuntimeError when
+            the request cannot be served right now (503).
+        """
+        raise NotImplementedError(action)
+
     def get_plugin_id(self):
         return self.config.get("id")
 

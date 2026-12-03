@@ -125,6 +125,24 @@ When a plugin is added to a playlist, a "Plugin Instance" is created, and its se
     });
     ```
 
+## Plugin JSON API for settings pages
+
+A settings page can load data on demand (for example to fill drop-downs that depend on each other) from the plugin's own JSON API at `/plugin/<plugin_id>/api/<action>`. Override `handle_api` in the plugin class:
+
+```python
+def handle_api(self, action, args, method):
+    if action == "routes" and method == "GET":
+        return [{"num": "1", "name": "Viru - Viimsi"}]
+    raise NotImplementedError(action)  # -> 404
+```
+
+- `args` holds the query string parameters, plus the form or JSON body for `POST`.
+- Return any JSON-serializable value.
+- Raise `NotImplementedError` for an unknown action (404), `ValueError` for bad parameters (400) and `RuntimeError` when the request cannot be served right now (503). Errors are returned as `{"error": "..."}`.
+- In `settings.html`, build the URL with `url_for('plugin.plugin_api', plugin_id=plugin.id, action='routes')`.
+
+See the Tallinn Transport plugin for a complete example.
+
 ## Generating Images with Pillow (recommended)
 
 The built-in plugins draw directly with Pillow using the helpers in `src/utils/pil_render.py`. This is fast and works on every board, including the ARMv6 Pi Zero / Zero W, where Chromium (needed for HTML rendering) does not run.

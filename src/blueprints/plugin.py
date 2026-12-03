@@ -69,6 +69,39 @@ def plugin_page(plugin_id):
     else:
         return "Plugin not found", 404
 
+@plugin_bp.route('/plugin/<plugin_id>/api/<action>', methods=['GET', 'POST'])
+def plugin_api(plugin_id, action):
+    """JSON API of a plugin (BasePlugin.handle_api), used by plugin settings pages."""
+    device_config = current_app.config['DEVICE_CONFIG']
+    plugin_config = device_config.get_plugin(plugin_id)
+    if not plugin_config:
+        return jsonify({"error": f"Plugin '{plugin_id}' not found"}), 404
+
+    args = request.args.to_dict()
+    if request.method == 'POST':
+        args.update(request.form.to_dict())
+        body = request.get_json(silent=True)
+        if isinstance(body, dict):
+            args.update(body)
+
+    try:
+        plugin = get_plugin_instance(plugin_config)
+    except ValueError:
+        return jsonify({"error": f"Plugin '{plugin_id}' is not loaded"}), 404
+
+    try:
+        result = plugin.handle_api(action, args, request.method)
+    except NotImplementedError:
+        return jsonify({"error": f"Unknown API action '{action}'"}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    except Exception as e:
+        logger.exception(f"Plugin API {plugin_id}/{action} failed")
+        return jsonify({"error": f"An error occurred: {str(e)}"}), 500
+    return jsonify(result)
+
 @plugin_bp.route('/images/<plugin_id>/<path:filename>')
 def image(plugin_id, filename):
     # Resolve plugins directory dynamically
