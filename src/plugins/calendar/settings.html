@@ -26,7 +26,11 @@
       <option value="">Nationwide holidays only</option>
     </select>
   </div>
-  <small>Public holidays are circled in the wall calendar, which is shown when no calendar above is set. Countries use Google's holiday calendars; observances are skipped, and regional holidays count only for the chosen region.</small>
+  <div class="form-group">
+    <input type="checkbox" id="displayHolidayNames" name="displayHolidayNames" value="false" onclick="this.value=this.checked ? 'true' : 'false';">
+    <span>Holiday names</span>
+  </div>
+  <small>Public holidays are circled in the wall calendar, which is shown when no calendar above is set. Countries use Google's holiday calendars; observances are skipped, and regional holidays count only for the chosen region. Names are in the calendar's language when Google has it, else in English.</small>
 </div>
 
 <div class="form-group">
@@ -271,6 +275,9 @@
 
             document.getElementById("displayWeeks").value = pluginSettings.displayWeeks;
             document.getElementById("holidayCalendarURL").value = pluginSettings.holidayCalendarURL || '';
+            const holidayNames = pluginSettings.displayHolidayNames === 'true';
+            document.getElementById('displayHolidayNames').checked = holidayNames;
+            document.getElementById('displayHolidayNames').value = holidayNames ? 'true' : 'false';
             document.getElementById("holidayCalendar").value =
                 pluginSettings.holidayCalendar || holidayChoiceFor(pluginSettings.holidayCalendarURL);
             

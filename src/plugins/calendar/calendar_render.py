@@ -81,7 +81,8 @@ class CalendarRenderer:
     def __init__(self, dimensions, view, raw_events, now, tz, settings, time_format, font_scale,
                  holidays=()):
         self.view = view
-        self.holidays = set(holidays)
+        # {date: name}; a plain collection of dates means holidays without names
+        self.holidays = dict(holidays) if isinstance(holidays, dict) else {d: "" for d in holidays}
         self.settings = settings
         self.now = now
         self.today = now.date()
@@ -148,7 +149,9 @@ class CalendarRenderer:
         """Plain wall calendar: large day numbers, today inverted in a rounded square.
 
         Public holidays get a bold number in a circle; a holiday that is today is an
-        inverted (filled) circle instead of the rounded square.
+        inverted (filled) circle instead of the rounded square. With displayHolidayNames
+        the holiday's name is written under its number (up to two lines), and every
+        number moves up to make room when the month has a named holiday.
         """
         c = self.c
         first = self.today.replace(day=1)
@@ -184,16 +187,29 @@ class CalendarRenderer:
         y0 += header_h
         c.draw.line((x0, y0, x1, y0), fill=self.color, width=1)
 
-        # day numbers
+        # day numbers, and the holiday names under them
         row_h = (y1 - y0) / n_weeks
-        side = min(col_w, row_h) * 0.85
+        name_font, name_h = None, 0
+        if self.settings.get("displayHolidayNames") == "true" and any(
+                self.holidays.get(d) for days in weeks for d in days if d.month == first.month):
+            name_size = min(row_h * 0.17, col_w * 0.12) * self.scale
+            if name_size >= 7:  # too small to read on tiny displays: circles only
+                name_font = c.font(name_size)
+                name_h = 2 * line_height(name_font, 1.05)
+        # With names the number gets the space above them; the names keep the rows apart.
+        side = min(col_w * 0.85, (row_h - name_h) * (0.95 if name_h else 0.85))
         num_size = min(side * 0.55 * self.scale, side * 0.75)  # stays inside the today square
         for w, days in enumerate(weeks):
             for ci, d in enumerate(days):
                 if d.month != first.month:
                     continue
                 cx = x0 + col_w * (ci + 0.5)
-                cy = y0 + row_h * (w + 0.5)
+                cy = y0 + row_h * w + (row_h - name_h) / 2
+                if name_font and self.holidays.get(d):
+                    lines = c.wrap(self.holidays[d], name_font, col_w - 6, max_lines=2)
+                    ny = cy + side / 2 + max(1, (row_h - name_h - side) / 2)
+                    for text in lines:
+                        ny = c.line(cx, ny, text, name_font, 1.05, align="center")
                 fill = self.color
                 font_weight, size = weight(d), num_size
                 half = side / 2

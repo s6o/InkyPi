@@ -4,7 +4,8 @@ Google names most feeds by ISO country code (en.ee#holiday), but older ones by a
 legacy name (en.usa#holiday, en.german#holiday). This table was built on 2026-12-03 by
 requesting every ISO 3166 code and the known legacy names, keeping the feeds that
 have events labelled "Public holiday" (calendar.public_holidays keeps only those).
-The English (en.) feeds are used for every country, so the labels are always English.
+The English (en.) feeds decide which days are holidays, so the labels are always
+English; a feed in the calendar's language only supplies the holiday names.
 """
 
 # country code -> (English name, Google calendar id part)
@@ -242,10 +243,11 @@ GOOGLE_HOLIDAY_CALENDARS = {
     "ZW": ("Zimbabwe", "zw"),
 }
 
-GOOGLE_URL = "https://calendar.google.com/calendar/ical/en.{}%23holiday%40group.v.calendar.google.com/public/basic.ics"
+GOOGLE_URL = "https://calendar.google.com/calendar/ical/{}.{}%23holiday%40group.v.calendar.google.com/public/basic.ics"
 
 
-def google_holiday_url(country):
-    """iCal URL of a country's Google holiday calendar, or None for an unknown code."""
+def google_holiday_url(country, language="en"):
+    """iCal URL of a country's Google holiday calendar in `language` (e.g. "de"),
+    or None for an unknown code."""
     entry = GOOGLE_HOLIDAY_CALENDARS.get((country or "").upper())
-    return GOOGLE_URL.format(entry[1]) if entry else None
+    return GOOGLE_URL.format(language or "en", entry[1]) if entry else None

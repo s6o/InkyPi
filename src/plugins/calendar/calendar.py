@@ -10,6 +10,7 @@ import logging
 import requests
 from utils.http_client import get_http_session
 from datetime import date, datetime, timedelta
+import re
 import time
 import pytz
 
@@ -23,7 +24,19 @@ PUBLIC_HOLIDAY_LABELS = ("public holiday", "riigipüha")
 OBSERVANCE_LABELS = ("observance", "tähtpäev")
 HOLIDAY_CACHE_SECONDS = 24 * 3600
 HOLIDAY_RETRY_SECONDS = 3600
-_holiday_cache = {}  # url -> (fetched_at monotonic, holiday entries)
+_holiday_cache = {}  # url -> (fetched_at monotonic, [FeedEvent])
+
+
+class FeedEvent(tuple):
+    """One day of an all-day event of a holiday feed: (day, label, name)."""
+    __slots__ = ()
+
+    def __new__(cls, day, label, name):
+        return super().__new__(cls, (day, label, name))
+
+    day = property(lambda self: self[0])
+    label = property(lambda self: self[1])
+    name = property(lambda self: self[2])
 
 class Calendar(BasePlugin):
     def generate_settings_template(self):
@@ -59,10 +72,11 @@ class Calendar(BasePlugin):
         tz = pytz.timezone(timezone)
 
         current_dt = datetime.now(tz)
-        holidays = set()
+        holidays = {}
         holiday_url = holiday_calendar_url(settings)
         if view == "wallMonth" and holiday_url:
-            holidays = self.get_holidays(holiday_url, (settings.get("holidayRegion") or "").strip() or None)
+            holidays = self.get_holidays(holiday_url, (settings.get("holidayRegion") or "").strip() or None,
+                                         names_url=holiday_names_url(settings))
         events = []
         if calendars:
             start, end = self.get_view_range(view, current_dt, settings)
@@ -86,19 +100,25 @@ class Calendar(BasePlugin):
                                     "holidayCalendarURL": args.get("url")})
         if not url:
             raise ValueError("Unknown holiday calendar")
-        return holiday_regions(self.get_holiday_entries(url, strict=True))
+        return holiday_regions(holiday_entries(self.get_feed_events(url, strict=True)))
 
-    def get_holidays(self, url, region=None):
-        """Public holiday dates of a holiday calendar feed (nationwide plus `region`'s).
+    def get_holidays(self, url, region=None, names_url=None):
+        """{date: name} of a holiday feed's public holidays (nationwide plus `region`'s).
 
-        A failed fetch draws the wall calendar without circles instead of failing.
+        Names come from the feed at names_url when given (the same calendar in
+        another language), else from the feed itself. A failed fetch draws the wall
+        calendar without circles (or with the feed's own names) instead of failing.
         """
-        return holiday_dates(self.get_holiday_entries(url), region)
+        events = self.get_feed_events(url)
+        localized = self.get_feed_events(names_url) if names_url else []
+        translations = localized_names(events, localized) if localized else {}
+        names = holiday_names(holiday_entries(events), region, translations)
+        return strip_common_suffixes(names, [e.name for e in events + localized])
 
-    def get_holiday_entries(self, url, strict=False):
-        """The feed's holiday entries (see holiday_entries), cached for a day.
+    def get_feed_events(self, url, strict=False):
+        """The feed's events (see feed_events), cached for a day.
 
-        A failed fetch keeps the last good entries (retried after an hour) or returns
+        A failed fetch keeps the last good events (retried after an hour) or returns
         none; with strict=True it raises RuntimeError when there are none.
         """
         now = time.monotonic()
@@ -106,16 +126,16 @@ class Calendar(BasePlugin):
         if cached and now - cached[0] < HOLIDAY_CACHE_SECONDS:
             return cached[1]
         try:
-            entries = holiday_entries(self.fetch_calendar(url))
+            events = feed_events(self.fetch_calendar(url))
         except Exception as e:
             logger.warning(f"Holiday calendar unavailable: {e}")
             if strict and not cached:
                 raise RuntimeError(f"Holiday calendar unavailable: {e}")
-            entries = cached[1] if cached else []
-            _holiday_cache[url] = (now - HOLIDAY_CACHE_SECONDS + HOLIDAY_RETRY_SECONDS, entries)
-            return entries
-        _holiday_cache[url] = (now, entries)
-        return entries
+            events = cached[1] if cached else []
+            _holiday_cache[url] = (now - HOLIDAY_CACHE_SECONDS + HOLIDAY_RETRY_SECONDS, events)
+            return events
+        _holiday_cache[url] = (now, events)
+        return events
 
     def fetch_ics_events(self, calendar_urls, colors, tz, start_range, end_range):
         parsed_events = []
@@ -223,9 +243,16 @@ def holiday_calendar_url(settings):
     return url or None
 
 
-def _label(event):
-    """First line of the description ("Public holiday", "Public holiday in Bavaria, Saxony")."""
-    return str(event.get("description") or "").strip().split("\n", 1)[0].strip()
+def holiday_names_url(settings):
+    """The country's Google holiday feed in the calendar's language, for the holiday
+    names; None when names are off, the language is English or the feed is custom."""
+    if settings.get("displayHolidayNames") != "true":
+        return None
+    choice = (settings.get("holidayCalendar") or "").strip()
+    language = (settings.get("language") or "en").split("-")[0].lower()
+    if language == "en" or choice in ("", "none", "custom"):
+        return None
+    return google_holiday_url(choice, language)
 
 
 def _kind(label):
@@ -242,44 +269,134 @@ def _kind(label):
     return None, None
 
 
-def holiday_entries(cal):
-    """[(date, regions)] of the public holidays in a parsed holiday calendar.
+def feed_events(cal):
+    """[FeedEvent] of the all-day events of a parsed calendar, one per day they cover.
+
+    label is the first line of the description ("Public holiday", "Public holiday in
+    Bavaria, Saxony", "Observance"); name is the summary.
+    """
+    events = []
+    for event in cal.walk("VEVENT"):
+        if "dtstart" not in event:
+            continue
+        start = event.decoded("dtstart")
+        if isinstance(start, datetime):
+            continue
+        end = event.decoded("dtend") if "dtend" in event else start + timedelta(days=1)
+        if isinstance(end, datetime) or end <= start:
+            end = start + timedelta(days=1)
+        label = str(event.get("description") or "").strip().split("\n", 1)[0].strip()
+        name = str(event.get("summary") or "").strip()
+        day = start
+        while day < end:
+            events.append(FeedEvent(day, label, name))
+            day += timedelta(days=1)
+    return events
+
+
+def holiday_entries(events):
+    """[(date, regions, name)] of the public holidays among a feed's events.
 
     regions is None for a nationwide holiday, else the set of regions that observe
     it (Google labels those "Public holiday in Alberta, British Columbia, ...").
     Observances are left out. A feed without Google's labels (no event carries one)
     is taken as a list of holidays, so every all-day event counts as nationwide.
-    Multi-day events give one entry per day.
     """
-    events = [e for e in cal.walk("VEVENT")
-              if "dtstart" in e and not isinstance(e.decoded("dtstart"), datetime)]
-    kinds = [_kind(_label(e)) for e in events]
+    kinds = [_kind(e.label) for e in events]
     labelled = any(kind for kind, _ in kinds)
-    entries = []
-    for event, (kind, regions) in zip(events, kinds):
-        if labelled and kind != "public":
-            continue
-        start = event.decoded("dtstart")
-        end = event.decoded("dtend") if "dtend" in event else start + timedelta(days=1)
-        if isinstance(end, datetime) or end <= start:
-            end = start + timedelta(days=1)
-        day = start
-        while day < end:
-            entries.append((day, regions))
-            day += timedelta(days=1)
-    return entries
+    return [(e.day, regions, e.name) for e, (kind, regions) in zip(events, kinds)
+            if not labelled or kind == "public"]
+
+
+def _shown(entries, region):
+    return [(day, name) for day, regions, name in entries
+            if regions is None or (region and region in regions)]
 
 
 def holiday_dates(entries, region=None):
     """Dates of the nationwide holidays, plus those of `region` when given."""
-    return {day for day, regions in entries if regions is None or (region and region in regions)}
+    return {day for day, _ in _shown(entries, region)}
+
+
+def holiday_names(entries, region=None, translations=None):
+    """{date: name} of the holidays holiday_dates shows; several on a day are joined
+    with " / ". translations maps (date, name) to the name to show instead."""
+    names = {}
+    for day, name in _shown(entries, region):
+        name = (translations or {}).get((day, name), name)
+        names.setdefault(day, [])
+        if name and name not in names[day]:
+            names[day].append(name)
+    return {day: " / ".join(n) for day, n in names.items()}
+
+
+def localized_names(events, localized):
+    """{(date, name): localized name} for the public holidays of `events`, taken
+    from the same Google calendar in another language (`localized`).
+
+    The feeds' event ids and orders differ, so holidays are paired by date: the
+    localized feed's observance label is learned from days with a single
+    observance, and a holiday is paired only when it is the one non-observance
+    event of its day in both feeds. Unpaired holidays keep their English name.
+    """
+    by_day, loc_by_day = {}, {}
+    for e in events:
+        by_day.setdefault(e.day, []).append(e)
+    for e in localized:
+        loc_by_day.setdefault(e.day, []).append(e)
+
+    votes = {}
+    for day, day_events in by_day.items():
+        loc = loc_by_day.get(day, [])
+        if len(day_events) == 1 and len(loc) == 1 and _kind(day_events[0].label) == ("observance", None):
+            votes[loc[0].label] = votes.get(loc[0].label, 0) + 1
+    observance = max(votes, key=votes.get) if votes else None
+
+    def is_observance(label):
+        return observance is not None and (label == observance or label.startswith(observance + " "))
+
+    pairs = {}
+    for day, day_events in by_day.items():
+        public = [e for e in day_events if _kind(e.label)[0] == "public"]
+        if observance is None:
+            others = [e for e in day_events if e not in public]
+            candidates = loc_by_day.get(day, []) if not others else []
+        else:
+            candidates = [e for e in loc_by_day.get(day, []) if not is_observance(e.label)]
+        if len(public) == 1 and len(candidates) == 1 and candidates[0].name:
+            pairs[(day, public[0].name)] = candidates[0].name
+    return pairs
+
+
+def strip_common_suffixes(names, feed_names, min_count=3):
+    """Drop trailing remarks that a feed repeats on many names, such as
+    "(regional holiday)" or "(regionaler Feiertag)": they only take space on screen.
+
+    A trailing "(...)" counts as such a remark when at least min_count different
+    names of the feed end with it.
+    """
+    endings = {}
+    for name in set(feed_names):
+        match = re.match(r"^(.+?)\s*(\([^()]*\))$", name)
+        if match:
+            endings.setdefault(match.group(2), set()).add(match.group(1))
+    common = {ending for ending, bases in endings.items() if len(bases) >= min_count}
+
+    def strip(name):
+        parts = []
+        for part in name.split(" / "):
+            match = re.match(r"^(.+?)\s*(\([^()]*\))$", part)
+            parts.append(match.group(1) if match and match.group(2) in common else part)
+        return " / ".join(dict.fromkeys(parts))
+
+    return {day: strip(name) for day, name in names.items()}
 
 
 def holiday_regions(entries):
     """Sorted names of the regions with regional holidays."""
-    return sorted({r for _, regions in entries if regions for r in regions}, key=str.lower)
+    return sorted({r for _, regions, _ in entries if regions for r in regions}, key=str.lower)
 
 
 def public_holidays(cal, region=None):
     """Dates of the public holidays in a parsed holiday calendar (see holiday_entries)."""
-    return holiday_dates(holiday_entries(cal), region)
+    return holiday_dates(holiday_entries(feed_events(cal)), region)

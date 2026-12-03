@@ -307,7 +307,7 @@ def test_region_adds_its_regional_holidays():
     assert calendar_module.public_holidays(cal, "Saxony") == {date(2026, 10, 3), date(2026, 11, 1)}
     assert calendar_module.public_holidays(cal, "Berlin") == {date(2026, 10, 3)}
     # Observances in a region never count; regions come only from public holidays.
-    assert calendar_module.holiday_regions(calendar_module.holiday_entries(cal)) == ["Bavaria", "Saxony"]
+    assert calendar_module.holiday_regions(calendar_module.holiday_entries(calendar_module.feed_events(cal))) == ["Bavaria", "Saxony"]
 
 
 def test_holiday_regions_api(monkeypatch):
@@ -340,3 +340,163 @@ def test_region_setting_reaches_the_renderer(monkeypatch):
     plugin.generate_image(_plugin_settings(holidayCalendar="DE", holidayRegion="Bavaria"), _device_config())
     assert seen == [{date(2026, 10, 3), date(2026, 11, 1)}]
     calendar_module._holiday_cache.clear()
+
+
+# --------------------------------------------------------------- holiday names
+EN_FEED = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261224
+SUMMARY:Christmas Eve
+DESCRIPTION:Public holiday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261224
+SUMMARY:Some observance
+DESCRIPTION:Observance
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261225
+SUMMARY:Christmas Day
+DESCRIPTION:Public holiday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261226
+SUMMARY:Boxing Day
+DESCRIPTION:Public holiday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261226
+SUMMARY:Regional day
+DESCRIPTION:Public holiday in Bavaria
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261108
+SUMMARY:Father's Day
+DESCRIPTION:Observance
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261102
+SUMMARY:All Souls' Day
+DESCRIPTION:Observance
+END:VEVENT
+END:VCALENDAR
+"""
+
+# Same calendar in another language: other order, other labels.
+LOCAL_FEED = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261224
+SUMMARY:Irgendein Gedenktag
+DESCRIPTION:Gedenktag
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261224
+SUMMARY:Heiligabend
+DESCRIPTION:Gesetzlicher Feiertag
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261225
+SUMMARY:1. Weihnachtstag
+DESCRIPTION:Gesetzlicher Feiertag
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261226
+SUMMARY:Regionaler Tag
+DESCRIPTION:Feiertag in Bayern
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261226
+SUMMARY:2. Weihnachtstag
+DESCRIPTION:Gesetzlicher Feiertag
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261108
+SUMMARY:Vatertag
+DESCRIPTION:Gedenktag
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261102
+SUMMARY:Allerseelen
+DESCRIPTION:Gedenktag
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def _events(text):
+    return calendar_module.feed_events(_parse(text))
+
+
+def test_localized_names_pair_by_date_skipping_observances():
+    pairs = calendar_module.localized_names(_events(EN_FEED), _events(LOCAL_FEED))
+    assert pairs[(date(2026, 12, 24), "Christmas Eve")] == "Heiligabend"
+    assert pairs[(date(2026, 12, 25), "Christmas Day")] == "1. Weihnachtstag"
+    # Two holidays on one day cannot be paired safely: they keep the English names.
+    assert (date(2026, 12, 26), "Boxing Day") not in pairs
+
+
+def test_holiday_names_join_and_translate():
+    entries = calendar_module.holiday_entries(_events(EN_FEED))
+    pairs = calendar_module.localized_names(_events(EN_FEED), _events(LOCAL_FEED))
+    assert calendar_module.holiday_names(entries) == {
+        date(2026, 12, 24): "Christmas Eve", date(2026, 12, 25): "Christmas Day", date(2026, 12, 26): "Boxing Day"}
+    assert calendar_module.holiday_names(entries, "Bavaria", pairs)[date(2026, 12, 26)] == "Boxing Day / Regional day"
+    assert calendar_module.holiday_names(entries, None, pairs)[date(2026, 12, 24)] == "Heiligabend"
+
+
+@pytest.mark.parametrize("settings, url", [
+    ({"holidayCalendar": "DE", "language": "de"}, None),                                  # names off
+    ({"holidayCalendar": "DE", "language": "en-gb", "displayHolidayNames": "true"}, None),  # English
+    ({"holidayCalendar": "custom", "language": "de", "displayHolidayNames": "true"}, None),
+    ({"holidayCalendar": "DE", "language": "de-at", "displayHolidayNames": "true"},
+     "https://calendar.google.com/calendar/ical/de.german%23holiday%40group.v.calendar.google.com/public/basic.ics"),
+])
+def test_holiday_names_url(settings, url):
+    assert calendar_module.holiday_names_url(settings) == url
+
+
+def test_generate_image_passes_localized_names(monkeypatch):
+    calendar_module._holiday_cache.clear()
+    plugin = Calendar({"id": "calendar"})
+    feeds = {calendar_module.google_holiday_url("DE"): EN_FEED,
+             calendar_module.google_holiday_url("DE", "de"): LOCAL_FEED}
+    seen = []
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: _parse(feeds[url]))
+    monkeypatch.setattr(calendar_module, "render_calendar",
+                        lambda *a, holidays=(), **k: seen.append(holidays) or Image.new("RGB", (8, 8)))
+    plugin.generate_image(_plugin_settings(holidayCalendar="DE", language="de", displayHolidayNames="true"),
+                          _device_config())
+    assert seen[0][date(2026, 12, 24)] == "Heiligabend"
+
+    # The localized feed failing falls back to the English names.
+    calendar_module._holiday_cache.clear()
+    del feeds[calendar_module.google_holiday_url("DE", "de")]
+    monkeypatch.setattr(plugin, "fetch_calendar", lambda url: _parse(feeds[url]))
+    plugin.generate_image(_plugin_settings(holidayCalendar="DE", language="de", displayHolidayNames="true"),
+                          _device_config())
+    assert seen[1][date(2026, 12, 24)] == "Christmas Eve"
+    calendar_module._holiday_cache.clear()
+
+
+def test_holiday_names_are_drawn_under_the_number():
+    holidays = {date(2026, 12, 24): "Jõululaupäev", date(2026, 12, 25): "Esimene jõulupüha"}
+    now = TZ.localize(datetime(2026, 12, 3, 12))
+    without = render_calendar((800, 480), "wallMonth", [], now, TZ, SETTINGS, "24h", 1,
+                              holidays=holidays).convert("L")
+    named = render_calendar((800, 480), "wallMonth", [], now, TZ, dict(SETTINGS, displayHolidayNames="true"),
+                            "24h", 1, holidays=holidays).convert("L")
+    assert without.tobytes() != named.tobytes()
+    # Tiny displays skip the names but still render.
+    tiny = render_calendar((250, 122), "wallMonth", [], now, TZ, dict(SETTINGS, displayHolidayNames="true"),
+                           "24h", 1, holidays=holidays)
+    assert tiny.size == (250, 122)
+
+
+def test_common_remarks_are_stripped_from_names():
+    feed = ["A (regional holiday)", "B (regional holiday)", "C (regional holiday)", "Day (special)", "X"]
+    names = {date(2026, 1, 1): "A (regional holiday)", date(2026, 1, 2): "Day (special)",
+             date(2026, 1, 3): "X / B (regional holiday)"}
+    assert calendar_module.strip_common_suffixes(names, feed) == {
+        date(2026, 1, 1): "A", date(2026, 1, 2): "Day (special)", date(2026, 1, 3): "X / B"}
