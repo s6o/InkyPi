@@ -17,7 +17,7 @@ More details on the Raspberry Pi Zero W(H) port can be found in [PI-ZERO-WH.md](
 * [De-5V3A-Micro-New](https://www.amazon.de/dp/B01566WOAG?ref=ppx_yo2ov_dt_b_fed_asin_title)
 * [Intenso Micro SDHC memory card ](https://www.amazon.de/dp/B00YMZC6LK?ref=ppx_yo2ov_dt_b_fed_asin_title&th=1)
 
-For pacaging, no 3D priting is required, a few found screws and Lego pieces :-)
+For packaging, no 3D priting is required, a few found screws and Lego pieces :-)
 
  * [BGA 11x17 cm frames](https://www.bga.ee/raam-trendy-akruulklaas-muster-11x17-cm)
 
@@ -28,6 +28,8 @@ For pacaging, no 3D priting is required, a few found screws and Lego pieces :-)
 <img src="./docs/images/test-kit-3.jpeg" />
 
 <img src="./docs/images/test-kit-frame.jpeg" />
+
+---
 
 ## About InkyPi 
 InkyPi is an open-source, customizable E-Ink display powered by a Raspberry Pi. Designed for simplicity and flexibility, it allows you to effortlessly display the content you care about, with a simple web interface that makes setup and configuration effortless.
