@@ -222,7 +222,7 @@ sudo reboot
 - `docs/troubleshooting.md`: "Running on a Pi Zero W / low-resource boards"; README link.
 - `docs/building_plugins.md`: Pillow rendering recommended for plugin authors.
 - `tests/test_pil_rendering.py`: renders every ported plugin/view at 800×480, 480×800 and 250×122.
-  Other tests cover the web UI, WiFi, playlist API, scheduled refresh, panel power, Yr weather,
+  Other tests cover the web UI, WiFi, playlist API, overnight re-render, scheduled refresh, panel power, Yr weather,
   wall calendar and APOD captions. Run with `PYTHONPATH=src pytest tests`.
 
 ## Features and fixes added in this fork
@@ -234,6 +234,15 @@ Not performance work, but added while running the frame on the Pi Zero.
   - `POST /api/playlists/active/jump` with `{"index": n}` or `{"title": "..."}` (▶ mark optional) shows
     that plugin and continues the cycle from it. Returns 202 as soon as the update is queued, so the
     caller does not time out on slow renders; 409 if the playlist changed since it was listed.
+  - Errors come back as `{"error": "..."}`. Outside every playlist's hours both calls return 404, saying
+    when the playlists run ("No playlist is active right now (Default runs 07:30-21:30)"). Every rejected
+    call is logged as a `Remote API request rejected.` warning, so a failed Shortcut run shows up in the
+    journal. *Get Contents of URL* does not fail on a 404, it just returns that body, so the Shortcut
+    should check it: *Get Dictionary Value* `error`, and *If* it has any value, *Show Alert* with it and
+    *Stop This Shortcut*.
+- **Overnight screen**: outside playlist hours the screen keeps its last image. Once a new day starts
+  (the first check after midnight), the refresh loop re-renders the plugin on screen once, so a calendar
+  left up in the evening shows today's date in the morning (`RefreshTask._new_day_refresh`).
 - **Weather**:
   - **Yr (MET Norway)** provider (`yr.py`), no API key needed. Follows met.no's terms (coordinates
     rounded to 4 decimals, `Expires`/`If-Modified-Since` caching); sun/moon times computed locally with

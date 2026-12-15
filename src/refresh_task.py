@@ -106,6 +106,8 @@ class RefreshTask:
                         playlist, plugin_instance = self._determine_next_plugin(playlist_manager, latest_refresh, current_dt)
                         if plugin_instance:
                             refresh_action = PlaylistRefresh(playlist, plugin_instance)
+                        elif playlist_manager.active_playlist is None:
+                            refresh_action = self._new_day_refresh(playlist_manager, latest_refresh, current_dt)
 
                     if refresh_action:
                         plugin_config = self.device_config.get_plugin(refresh_action.get_plugin_id())
@@ -207,6 +209,31 @@ class RefreshTask:
 
         return playlist, plugin
     
+    def _new_day_refresh(self, playlist_manager, latest_refresh_info, current_dt):
+        """Re-renders the plugin on screen once a new day starts outside playlist hours.
+
+        Outside every playlist's hours the screen keeps its last image, so a calendar shown at the end of the
+        evening would show yesterday's date until the next playlist starts. Returns a forced refresh of that
+        same plugin instance if its image is from an earlier day, otherwise None.
+        """
+        if not latest_refresh_info or latest_refresh_info.refresh_type != "Playlist":
+            return None
+        latest_dt = latest_refresh_info.get_refresh_datetime()
+        if latest_dt is None:
+            return None
+        if latest_dt.tzinfo is not None:
+            latest_dt = latest_dt.astimezone(current_dt.tzinfo)
+        if latest_dt.date() >= current_dt.date():
+            return None
+
+        playlist = playlist_manager.get_playlist(latest_refresh_info.playlist)
+        plugin_instance = playlist.find_plugin(latest_refresh_info.plugin_id, latest_refresh_info.plugin_instance) if playlist else None
+        if not plugin_instance:
+            return None
+
+        logger.info(f"New day outside playlist hours, re-rendering the plugin on screen. | playlist: {playlist.name} | plugin_instance: {plugin_instance.name}")
+        return PlaylistRefresh(playlist, plugin_instance, force=True)
+
     def log_system_stats(self):
         metrics = {
             'cpu_percent': psutil.cpu_percent(interval=1),

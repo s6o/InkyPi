@@ -150,3 +150,20 @@ def test_request_update_returns_immediately():
 
     task.running = False
     assert task.request_update("action") is False
+
+
+def test_outside_playlist_hours_says_when_playlists_run_and_logs_it(api, caplog):
+    client, manager, refresh_task = api
+    manager.playlists = [p for p in manager.playlists if p.name == "Night"]
+    caplog.set_level("WARNING", logger="blueprints.playlist")
+
+    for resp in (client.get("/api/playlists/active"), client.post("/api/playlists/active/jump", json={"index": 0})):
+        assert resp.status_code == 404
+        assert resp.get_json()["error"] == "No playlist is active right now (Night runs 22:00-06:00)"
+    refresh_task.request_update.assert_not_called()
+    assert [r.getMessage() for r in caplog.records] == [
+        "Remote API request rejected. | GET /api/playlists/active | status: 404"
+        " | error: No playlist is active right now (Night runs 22:00-06:00)",
+        "Remote API request rejected. | POST /api/playlists/active/jump | status: 404"
+        " | error: No playlist is active right now (Night runs 22:00-06:00)",
+    ]

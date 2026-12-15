@@ -217,13 +217,26 @@ def _plugin_title(device_config, plugin_instance, showing=False):
     return SHOWING_MARK + title if showing else title
 
 
+def _api_error(message, status):
+    """JSON error for the remote-control API, logged so failed Shortcut calls show up in the journal."""
+    logger.warning(f"Remote API request rejected. | {request.method} {request.path} | status: {status} | error: {message}")
+    return jsonify({"error": message}), status
+
+
+def _no_active_playlist_message(device_config):
+    """Says when the playlists run, e.g. "No playlist is active right now (Default runs 07:30-21:30)"."""
+    playlists = device_config.get_playlist_manager().playlists
+    hours = ", ".join(f"{p.name} runs {p.start_time}-{p.end_time}" for p in playlists)
+    return f"No playlist is active right now ({hours})" if hours else "No playlist is active right now"
+
+
 @playlist_bp.route('/api/playlists/active', methods=['GET'])
 def get_active_playlist():
     """Lists the plugins of the active playlist, for remote controls such as an iOS Shortcut."""
     device_config = current_app.config['DEVICE_CONFIG']
     playlist = _active_playlist()
     if not playlist:
-        return jsonify({"error": "No playlist is active right now"}), 404
+        return _api_error(_no_active_playlist_message(device_config), 404)
 
     refresh_info = device_config.get_refresh_info()
     plugins = []
@@ -259,11 +272,11 @@ def jump_in_active_playlist():
     refresh_task = current_app.config['REFRESH_TASK']
     data = request.get_json(force=True, silent=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "Expected a JSON object"}), 400
+        return _api_error("Expected a JSON object", 400)
 
     playlist = _active_playlist()
     if not playlist:
-        return jsonify({"error": "No playlist is active right now"}), 404
+        return _api_error(_no_active_playlist_message(device_config), 404)
 
     if "title" in data:
         title = str(data["title"]).strip()
@@ -271,24 +284,24 @@ def jump_in_active_playlist():
             title = title[len(SHOWING_MARK.strip()):].strip()
         matches = [p for p in playlist.plugins if _plugin_title(device_config, p) == title]
         if len(matches) != 1:
-            return jsonify({"error": "The playlist changed, fetch the plugin list again"}), 409
+            return _api_error("The playlist changed, fetch the plugin list again", 409)
         plugin_instance = matches[0]
     else:
         try:
             index = int(data.get("index"))
         except (TypeError, ValueError):
-            return jsonify({"error": "Send a 'title' or a numeric 'index'"}), 400
+            return _api_error("Send a 'title' or a numeric 'index'", 400)
         if not 0 <= index < len(playlist.plugins):
-            return jsonify({"error": f"'index' must be between 0 and {len(playlist.plugins) - 1}"}), 400
+            return _api_error(f"'index' must be between 0 and {len(playlist.plugins) - 1}", 400)
         plugin_instance = playlist.plugins[index]
 
     expected = {"playlist": playlist.name, "plugin_id": plugin_instance.plugin_id, "name": plugin_instance.name}
     for key, value in expected.items():
         if key in data and data[key] != value:
-            return jsonify({"error": "The playlist changed, fetch the plugin list again"}), 409
+            return _api_error("The playlist changed, fetch the plugin list again", 409)
 
     if not refresh_task.request_update(PlaylistRefresh(playlist, plugin_instance, move_cycle=True)):
-        return jsonify({"error": "The refresh task is not running"}), 503
+        return _api_error("The refresh task is not running", 503)
 
     logger.info(f"Jump requested. | playlist: {playlist.name} | plugin_instance: {plugin_instance.name}")
     return jsonify({"success": True, "message": f"Showing {plugin_instance.name}"}), 202
